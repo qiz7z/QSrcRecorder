@@ -22,6 +22,8 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- 发布产物统一输出到仓库根目录的 publish/（相对本 csproj） -->
+    <PublishDir>..\..\publish\</PublishDir>
   </PropertyGroup>
 
   <ItemGroup>

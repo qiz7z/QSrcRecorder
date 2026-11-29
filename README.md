@@ -123,7 +123,7 @@ cd QSrcRecorder
 dotnet publish src/ScreenRecorder -c Release
 ```
 
-产物位于 `src/ScreenRecorder/bin/Release/net8.0-windows10.0.22000.0/win-x64/publish/`。本地调试直接：
+产物统一输出到仓库根目录的 `publish/`。本地调试直接：
 
 ```bash
 dotnet run --project src/ScreenRecorder
