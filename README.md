@@ -94,7 +94,7 @@
 
 ## 使用方法
 
-1. 从 [v0.3 Release](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.3) 下载 `QSrcRecorder.exe`。大约 174 MB，不需要安装 .NET 8。
+1. 从 [v0.3 Release](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.3) 下载 `QSrcRecorder.exe`。大约 166 MB，不需要安装 .NET 8。
 2. 把 `ffmpeg.exe` 和 `ffprobe.exe` 放在同一个目录。发布附件里没有这两个文件。
 3. 双击运行，或在该目录执行：
 
