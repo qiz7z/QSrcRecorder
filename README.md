@@ -91,11 +91,9 @@
 
 ## 🚀 快速开始
 
-**1.** 从 [v0.3 Release](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.3) 下载 `QSrcRecorder.exe`（约 166 MB，自包含运行时，无需安装 .NET 8）。
+**1.** 从 [v0.3 Release](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.3) 下载便携包 **`QSrcRecorder-v0.3.0-win-x64.zip`**（约 137 MB）。
 
-**2.** 把 `ffmpeg.exe` 与 `ffprobe.exe` 放进同一目录（Release 附件未含这两个文件）。
-
-**3.** 双击运行即可开录：
+**2.** 解压到任意目录，双击 `QSrcRecorder.exe` 即可开录——包内已含主程序与 ffmpeg / ffprobe，无需其他下载：
 
 ```text
 QSrcRecorder/
@@ -104,6 +102,8 @@ QSrcRecorder/
 └── ffprobe.exe          ← 探测
 ```
 
+> 只想要主程序？也可以单独下载 [`QSrcRecorder-v0.3.0.exe`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.3/QSrcRecorder-v0.3.0.exe)（约 166 MB，自包含运行时），但需自行准备 ffmpeg / ffprobe。
+>
 > **系统要求**：64 位 Windows 10（1903+）或 Windows 11，支持 DirectX 11 的显卡。
 
 ## ⌨️ 快捷键
