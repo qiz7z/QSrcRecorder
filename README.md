@@ -1,44 +1,45 @@
+<div align="center">
+
 <table align="center">
   <tr>
-    <td valign="middle" width="88">
-      <img src="docs/icon.png" width="80" height="80" alt="QSrcRecorder 图标">
+    <td valign="middle" width="96">
+      <img src="docs/icon.png" width="84" height="84" alt="QSrcRecorder 图标">
     </td>
-    <td valign="middle">
-      <img src="docs/title.svg" height="80" alt="QSrcRecorder">
+    <td valign="middle" align="left">
+      <img src="docs/title.svg" height="84" alt="QSrcRecorder">
     </td>
   </tr>
 </table>
 
-<p align="center">
-  <a href="https://dotnet.microsoft.com/"><img alt=".NET 8" src="https://img.shields.io/badge/.NET-8-0d1117?style=flat-square&logo=dotnet&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
-  <a href="https://github.com/qiz7z/QSrcRecorder/releases"><img alt="Windows" src="https://img.shields.io/badge/Windows-x64-0d1117?style=flat-square&logo=windows&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
-  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-0d1117?style=flat-square&labelColor=161b22&color=0d1117"></a>
-  <a href="https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.3"><img alt="v0.3" src="https://img.shields.io/badge/version-v0.3-00d4ff?style=flat-square&labelColor=0d1117&color=00d4ff"></a>
-</p>
+**拾光留影 · Windows 轻量录屏工具**
 
-<p align="center">
-  Windows 上的轻量录屏工具。<br>
-  下载即用，一键开录，把讲解和演示留成清楚的视频。
-</p>
+下载即用，一键开录，把讲解和演示留成清楚的视频。
 
-图标来自 `src/ScreenRecorder/Assets/QSrcRecorder.ico`。仓库暂无 GitHub Actions，因此没有构建状态徽章。
+<a href="https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.3"><img alt="v0.3" src="https://img.shields.io/badge/version-v0.3-00d4ff?style=flat-square&labelColor=0d1117&color=00d4ff"></a>
+<a href="https://dotnet.microsoft.com/"><img alt=".NET 8" src="https://img.shields.io/badge/.NET-8-0d1117?style=flat-square&logo=dotnet&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
+<a href="https://github.com/qiz7z/QSrcRecorder/releases"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0d1117?style=flat-square&logo=windows&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
+<a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-0d1117?style=flat-square&labelColor=161b22&color=0d1117"></a>
 
-## 功能
+</div>
+
+---
+
+## ✨ 功能亮点
 
 <table>
   <tr>
     <td width="50%" valign="top">
 
-### 🎬 多种编码
+### 🎬 硬件加速编码
 
-输出 H.264 MP4。优先 NVENC、Intel Quick Sync 或 AMD AMF，硬件编码不可用时自动改用 libx264。
+输出 H.264 MP4。优先调用 NVENC、Intel Quick Sync 或 AMD AMF；硬件编码不可用时自动回落 libx264，保证一定能出片。
 
     </td>
     <td width="50%" valign="top">
 
-### 🎙️ 声音分开录
+### 🎙️ 双通道分轨录音
 
-系统声音和麦克风各自采集，音量可以分别调节。
+系统声音与麦克风各自采集、分别调音量，后期不再为混音发愁。
 
     </td>
   </tr>
@@ -47,75 +48,74 @@
 
 ### 📷 摄像头画中画
 
-拖动预览窗口改位置，拖四边或四角改大小。成片按这个位置和大小叠加。
+预览窗口自由拖动、四边四角自由缩放，成片严格按你摆的位置和大小叠加人像。
 
     </td>
     <td width="50%" valign="top">
 
 ### ✨ 点击高亮
 
-鼠标点击带颜色高亮，演示时更容易看清点了哪里。
+鼠标点击带自定义颜色光圈，观众一眼看清你点了哪里，演示和教学更清楚。
 
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
 
-### 🖥️ 三种范围
+### 🖥️ 三种录制范围
 
-全屏、框选区域，或指定一个窗口。
+全屏、框选区域，或锁定某个窗口，随内容形态自由选择。
 
     </td>
     <td width="50%" valign="top">
 
-### 🧭 多显示器
+### 🧭 多显示器支持
 
-录制来源列出已连接的显示器，选择其中一块来录。
+自动列出已连接的显示器，指定录哪一块，多屏工作流不乱。
 
     </td>
   </tr>
 </table>
 
-定时停止和录制倒计时还没有放进当前版本。
-
-## 为什么选 QSrcRecorder
+## 🆚 为什么选 QSrcRecorder
 
 | | 常见做法 | QSrcRecorder |
-| --- | --- | --- |
-| 安装 | 先装运行时或整套套件 | 自包含单文件，不用安装 .NET 8 |
-| 体积感 | 功能堆在一起，界面很重 | 960×540 的一屏设置，打开就能录 |
-| 声音 | 系统声和人声混在一条里 | 系统声、麦克风分开录，音量各自可调 |
-| 人像 | 位置和大小只有固定档位 | 预览窗口自由拖动、自由缩放 |
-| 画质 | 只绑一种编码器 | NVENC / Quick Sync / AMF，失败再退回 libx264 |
+| --- | :---: | --- |
+| 安装 | 先装运行时或整套套件 | **自包含单文件**，不装 .NET 8 |
+| 上手 | 功能堆叠，界面很重 | 960×540 一屏设置，**打开就能录** |
+| 声音 | 系统声人声混一条 | **双轨分录**，音量各自可调 |
+| 人像 | 画中画只有固定档位 | 预览窗口**自由拖动、缩放** |
+| 画质 | 绑死单一编码器 | **NVENC / QSV / AMF**，失败自动回落 libx264 |
 
-界面是深色科技风星空背景。中文使用华文中宋，英文和数字使用 Times New Roman，标题栏名称使用华文隶书。
+界面为深色科技风星空背景；中文用华文中宋、西文数字用 Times New Roman、标题栏用华文隶书。
 
-界面截图待补。`docs/screenshot.png` 仍是旧图标稿，不是当前界面。
+## 🚀 快速开始
 
-## 使用方法
+**1.** 从 [v0.3 Release](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.3) 下载 `QSrcRecorder.exe`（约 166 MB，自包含运行时，无需安装 .NET 8）。
 
-1. 从 [v0.3 Release](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.3) 下载 `QSrcRecorder.exe`。大约 166 MB，不需要安装 .NET 8。
-2. 把 `ffmpeg.exe` 和 `ffprobe.exe` 放在同一个目录。发布附件里没有这两个文件。
-3. 双击运行，或在该目录执行：
+**2.** 把 `ffmpeg.exe` 与 `ffprobe.exe` 放进同一目录（Release 附件未含这两个文件）。
 
-```powershell
-.\QSrcRecorder.exe
-```
-
-目录看起来是这样：
+**3.** 双击运行即可开录：
 
 ```text
 QSrcRecorder/
-├── QSrcRecorder.exe
-├── ffmpeg.exe
-└── ffprobe.exe
+├── QSrcRecorder.exe     ← 主程序
+├── ffmpeg.exe           ← 编码
+└── ffprobe.exe          ← 探测
 ```
 
-系统需要 64 位 Windows 10（1903 或更高）或 Windows 11，以及支持 DirectX 11 的显卡。F9 开始或停止，F10 暂停或继续。
+> **系统要求**：64 位 Windows 10（1903+）或 Windows 11，支持 DirectX 11 的显卡。
 
-## 从源码构建
+## ⌨️ 快捷键
 
-需要 .NET 8 SDK，并且 `tools/ffmpeg/` 里已有 `ffmpeg.exe` 和 `ffprobe.exe`。发布时会把它们复制到输出目录，不会打进 exe。
+| 按键 | 动作 |
+| :---: | --- |
+| `F9` | 开始 / 停止录制 |
+| `F10` | 暂停 / 继续 |
+
+## 🛠️ 从源码构建
+
+需要 .NET 8 SDK；`tools/ffmpeg/` 下需已有 `ffmpeg.exe` 与 `ffprobe.exe`（发布时复制到输出目录，不打进单文件）。
 
 ```bash
 git clone https://github.com/qiz7z/QSrcRecorder.git
@@ -123,18 +123,42 @@ cd QSrcRecorder
 dotnet publish src/ScreenRecorder -c Release
 ```
 
-产物在 `src/ScreenRecorder/bin/Release/net8.0-windows10.0.22000.0/win-x64/publish/`。本地调试：
+产物位于 `src/ScreenRecorder/bin/Release/net8.0-windows10.0.22000.0/win-x64/publish/`。本地调试直接：
 
 ```bash
 dotnet run --project src/ScreenRecorder
 ```
 
-## 许可证
+## 🧭 技术栈
 
-[MIT License](LICENSE)。Copyright (c) 2026 qiz7z。
+| 层 | 技术 |
+| --- | --- |
+| 界面 | WPF + WinForms 混合，深色星空主题 |
+| 屏幕采集 | Windows Graphics Capture（D3D11 互操作，CsWin32 生成） |
+| 音频采集 | NAudio（WASAPI Loopback / Capture） |
+| 编码 | ffmpeg —— NVENC · QSV · AMF · libx264 |
+| 测试 | xUnit（41 项）+ 端到端冒烟测试 |
+
+## 📋 路线图
+
+| 版本 | 状态 | 内容 |
+| :---: | :---: | --- |
+| v0.3 | ✅ 已发布 | 深色星空界面 · 摄像头画中画自由拖缩 · 多显示器 · 点击高亮 |
+| v0.4 | 🚧 规划中 | 定时停止 · 录制倒计时 |
+| v1.0 | 📋 计划中 | 录制历史 · 安装包 · 性能优化 |
+
+## 🤝 参与贡献
+
+发现问题请提 [Issue](https://github.com/qiz7z/QSrcRecorder/issues)；欢迎 Pull Request——从 `main` 拉分支，改完提回来即可。
+
+## 📄 许可证
+
+[MIT License](LICENSE) · Copyright (c) 2026 qiz7z
 
 ---
 
-如果 QSrcRecorder 帮到了你，欢迎给仓库点一颗 Star。
+<div align="center">
 
-发现问题或有想法，请开 [Issue](https://github.com/qiz7z/QSrcRecorder/issues)。改动欢迎 Pull Request：从 `main` 拉分支，改完再提回来。
+如果 QSrcRecorder 帮到了你，欢迎点一颗 ⭐
+
+</div>
