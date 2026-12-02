@@ -2,11 +2,14 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using ScreenRecorder.Capture;
 using ScreenRecorder.Encoding;
 using ScreenRecorder.Interop;
@@ -34,6 +37,9 @@ public partial class MainView : Window
     private RecordingOptions? _lastOptions;
     private bool _softwareRetryUsed;
     private bool _starting; // 防止启动过程中重复点击/热键
+    private CancellationTokenSource? _countdownCts;
+    private DispatcherTimer? _autoStopTimer;
+    private int _autoStopMinutes;
     private Win32Native.WinWindowInfo? _window;
     private AppSettings _settings = new();
     private bool _loadingSettings; // 初始化期间阻止事件处理器触发 SaveSettings
@@ -72,6 +78,21 @@ public partial class MainView : Window
         CboQuality.Items.Add("中");
         CboQuality.Items.Add("低");
         CboQuality.SelectedIndex = 1;
+        AddDurationChoice(CboCountdown, "关", 0);
+        AddDurationChoice(CboCountdown, "3 秒", 3);
+        AddDurationChoice(CboCountdown, "5 秒", 5);
+        AddDurationChoice(CboCountdown, "10 秒", 10);
+        CboCountdown.SelectedIndex = 0;
+        AddDurationChoice(CboAutoStop, "关", 0);
+        AddDurationChoice(CboAutoStop, "1 分钟", 1);
+        AddDurationChoice(CboAutoStop, "5 分钟", 5);
+        AddDurationChoice(CboAutoStop, "10 分钟", 10);
+        AddDurationChoice(CboAutoStop, "30 分钟", 30);
+        AddDurationChoice(CboAutoStop, "60 分钟", 60);
+        CboAutoStop.SelectedIndex = 0;
+        foreach (var theme in AppTheme.All)
+            CboTheme.Items.Add(theme);
+        CboTheme.SelectedIndex = 0;
 
         CboWebcamDevice.DisplayMemberPath = nameof(WebcamDeviceInfo.Name);
 
@@ -87,6 +108,8 @@ public partial class MainView : Window
         Closing += (_, _) =>
         {
             _closing = true;
+            _countdownCts?.Cancel();
+            StopAutoStop();
             SaveSettings();
             ClosePipOverlay();
             _clickEngine.Stop();
@@ -212,6 +235,15 @@ public partial class MainView : Window
 
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
+    private void Settings_Click(object sender, RoutedEventArgs e)
+        => SettingsPopup.IsOpen = !SettingsPopup.IsOpen;
+
+    private void Content_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (SettingsPopup.IsOpen)
+            SettingsPopup.IsOpen = false;
+    }
+
     private void CloseWindow_Click(object sender, RoutedEventArgs e) => Close();
 
     // ── 热键（挂在 WPF 窗口句柄上） ────────────────
@@ -268,6 +300,11 @@ public partial class MainView : Window
     /// <summary>必须用 async void，确保异常能传播到 DispatcherUnhandledException 并弹窗。</summary>
     private async void ToggleRecord()
     {
+        if (_countdownCts != null)
+        {
+            _countdownCts.Cancel();
+            return;
+        }
         if (_starting)
             return;
         if (_session is { IsRecording: true })
@@ -319,6 +356,10 @@ public partial class MainView : Window
             _softwareRetryUsed = false;
         }
         _lastOptions = opts;
+        _autoStopMinutes = SelectedDuration(CboAutoStop);
+
+        if (preset == null && !await RunCountdownAsync(SelectedDuration(CboCountdown)))
+            return;
 
         bool clickHighlight = _settings.ClickHighlight;
         string clickColor = _settings.ClickHighlightColor;
@@ -427,6 +468,7 @@ public partial class MainView : Window
                     // 摄像头仍由正在进行的会话使用，留给录制结束时释放
                 }
             }
+            StartAutoStop();
         }
         catch (Exception ex)
         {
@@ -539,6 +581,7 @@ public partial class MainView : Window
     {
         Dispatcher.BeginInvoke(() =>
         {
+            StopAutoStop();
             _bar?.Close();
             _bar = null;
             _spot?.Close();
@@ -852,13 +895,20 @@ public partial class MainView : Window
 
     private void ColorWheel_ColorChanged(object? sender, EventArgs e)
     {
-        if (ColorWheel is { } wheel)
-        {
-            _settings.ClickHighlightColor = wheel.HexValue;
-            SaveSettings();
-            UpdateColorDot(wheel.HexValue);
-            UpdatePresetSelection(wheel.HexValue);
-        }
+        if (ColorWheel is not { } wheel)
+            return;
+        _settings.ClickHighlightColor = wheel.HexValue;
+        UpdateColorDot(wheel.HexValue);
+    }
+
+    private void ColorWheel_ColorCommitted(object? sender, EventArgs e)
+    {
+        if (ColorWheel is not { } wheel)
+            return;
+        _settings.ClickHighlightColor = wheel.HexValue;
+        UpdateColorDot(wheel.HexValue);
+        UpdatePresetSelection(wheel.HexValue);
+        SaveSettings();
     }
 
     private void Preset_Click(object sender, RoutedEventArgs e)
@@ -994,6 +1044,21 @@ public partial class MainView : Window
         CboFps.SelectionChanged += (_, _) => SaveSettings();
         CboScale.SelectionChanged += (_, _) => SaveSettings();
         CboQuality.SelectionChanged += (_, _) => SaveSettings();
+        SelectDuration(CboCountdown, _settings.CountdownSeconds);
+        SelectDuration(CboAutoStop, _settings.AutoStopMinutes);
+        CboCountdown.SelectionChanged += (_, _) => SaveSettings();
+        CboAutoStop.SelectionChanged += (_, _) => SaveSettings();
+        for (int i = 0; i < CboTheme.Items.Count; i++)
+        {
+            if (CboTheme.Items[i] is AppTheme theme && theme.Id == _settings.Theme)
+            {
+                CboTheme.SelectedIndex = i;
+                break;
+            }
+        }
+        ApplyTheme(AppTheme.Find(_settings.Theme));
+        CboTheme.SelectionChanged += (_, _) => SaveSettings();
+        UpdateSettingsMark();
         _loadingSettings = false;
         if (_settings.WebcamEnabled)
             _ = ShowAdjustablePreviewAsync();
@@ -1161,12 +1226,200 @@ public partial class MainView : Window
         _settings.Fps = int.Parse((string)(CboFps.SelectedItem ?? "30"));
         _settings.ScaleIndex = CboScale.SelectedIndex;
         _settings.Quality = CboQuality.SelectedIndex;
+        _settings.CountdownSeconds = SelectedDuration(CboCountdown);
+        _settings.AutoStopMinutes = SelectedDuration(CboAutoStop);
+        string themeId = CboTheme.SelectedItem is AppTheme selectedTheme ? selectedTheme.Id : "starry";
+        if (_settings.Theme != themeId)
+        {
+            _settings.Theme = themeId;
+            ApplyTheme(AppTheme.Find(themeId));
+        }
         _settings.OutputFolder = TxtFolder.Text.Trim();
         _settings.RecordAudio = ChkAudioRecord.IsChecked == true;
         _settings.RecordSystemAudio = ChkSystemAudioRecord.IsChecked == true;
         PullWebcamSettingsFromUi();
         _settings.Save();
+        UpdateSettingsMark();
     }
+
+    private void ApplyTheme(AppTheme theme)
+    {
+        foreach (var pair in theme.Colors)
+        {
+            if (Resources[pair.Key] is not SolidColorBrush brush)
+                continue;
+            var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(pair.Value);
+            if (brush.IsFrozen)
+                Resources[pair.Key] = new SolidColorBrush(color);
+            else
+                brush.Color = color;
+        }
+        HudBg.Opacity = theme.HudOpacity;
+    }
+
+    private void UpdateSettingsMark()
+    {
+        bool active = SelectedDuration(CboCountdown) > 0 || SelectedDuration(CboAutoStop) > 0;
+        SettingsMark.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static void AddDurationChoice(System.Windows.Controls.ComboBox box, string label, int value)
+        => box.Items.Add(new DurationChoice(label, value));
+
+    private static int SelectedDuration(System.Windows.Controls.ComboBox box)
+        => box.SelectedItem is DurationChoice choice ? choice.Value : 0;
+
+    private static void SelectDuration(System.Windows.Controls.ComboBox box, int value)
+    {
+        for (int i = 0; i < box.Items.Count; i++)
+        {
+            if (box.Items[i] is DurationChoice choice && choice.Value == value)
+            {
+                box.SelectedIndex = i;
+                return;
+            }
+        }
+        box.SelectedIndex = 0;
+    }
+
+    /// <summary>录制开始前的全屏倒计时。点窗口或再按一次 F9 会取消。</summary>
+    private async Task<bool> RunCountdownAsync(int seconds)
+    {
+        if (seconds <= 0)
+            return true;
+
+        _countdownCts = new CancellationTokenSource();
+        var token = _countdownCts.Token;
+        var win = new CountdownWindow();
+        win.CancelRequested += (_, _) => _countdownCts?.Cancel();
+        PlaceOnSelectedScreen(win, 220, 220);
+        win.Show();
+        try
+        {
+            for (int i = seconds; i >= 1; i--)
+            {
+                win.SetNumber(i);
+                await Task.Delay(1000, token).ConfigureAwait(true);
+            }
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            try { win.Close(); } catch { /* 窗口可能已经关掉 */ }
+            _countdownCts.Dispose();
+            _countdownCts = null;
+        }
+    }
+
+    private void PlaceOnSelectedScreen(Window win, double width, double height)
+    {
+        var screens = WinFormsScreenHelper.Screens;
+        if (screens.Length == 0)
+            return;
+        int index = Math.Clamp(CboScreen.SelectedIndex < 0 ? 0 : CboScreen.SelectedIndex, 0, screens.Length - 1);
+        var bounds = screens[index].Bounds;
+        double dpi = 1;
+        try
+        {
+            var scale = VisualTreeHelper.GetDpi(this);
+            if (scale.DpiScaleX > 0)
+                dpi = scale.DpiScaleX;
+        }
+        catch
+        {
+            // 还没挂上可视树时按 96 DPI
+        }
+        win.Left = bounds.X / dpi + (bounds.Width / dpi - width) / 2;
+        win.Top = bounds.Y / dpi + (bounds.Height / dpi - height) / 2;
+    }
+
+    private void StartAutoStop()
+    {
+        StopAutoStop();
+        if (_autoStopMinutes <= 0 || _session == null)
+            return;
+        var limit = TimeSpan.FromMinutes(_autoStopMinutes);
+        var session = _session;
+        _autoStopTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _autoStopTimer.Tick += (_, _) =>
+        {
+            if (!ReferenceEquals(_session, session) || !session.IsRecording)
+            {
+                StopAutoStop();
+                return;
+            }
+            if (session.IsPaused)
+                return;
+            if (session.RecordedDuration >= limit)
+            {
+                StopAutoStop();
+                session.Stop();
+            }
+        };
+        _autoStopTimer.Start();
+    }
+
+    private void StopAutoStop()
+    {
+        _autoStopTimer?.Stop();
+        _autoStopTimer = null;
+    }
+}
+
+file class DurationChoice(string label, int value)
+{
+    public string Label { get; } = label;
+    public int Value { get; } = value;
+    public override string ToString() => Label;
+}
+
+/// <summary>开始录制前浮在画面中央的倒计时。</summary>
+file sealed class CountdownWindow : Window
+{
+    private readonly System.Windows.Controls.TextBlock _number;
+    public event EventHandler? CancelRequested;
+
+    public CountdownWindow()
+    {
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = System.Windows.Media.Brushes.Transparent;
+        Topmost = true;
+        ShowInTaskbar = false;
+        ShowActivated = true;
+        Width = 220;
+        Height = 220;
+        ResizeMode = ResizeMode.NoResize;
+        _number = new System.Windows.Controls.TextBlock
+        {
+            FontFamily = new System.Windows.Media.FontFamily("Times New Roman"),
+            FontSize = 92,
+            FontWeight = FontWeights.Bold,
+            Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x67, 0xE8, 0xF9)),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+        };
+        Content = new System.Windows.Controls.Border
+        {
+            CornerRadius = new CornerRadius(28),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(0xE6, 0x05, 0x07, 0x0C)),
+            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x22, 0xD3, 0xEE)),
+            BorderThickness = new Thickness(2),
+            Child = _number,
+        };
+        MouseLeftButtonDown += (_, _) => CancelRequested?.Invoke(this, EventArgs.Empty);
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+                CancelRequested?.Invoke(this, EventArgs.Empty);
+        };
+    }
+
+    public void SetNumber(int seconds) => _number.Text = seconds.ToString();
 }
 
 /// <summary>WPF 里枚举显示器仍借 WinForms 的 Screen。</summary>

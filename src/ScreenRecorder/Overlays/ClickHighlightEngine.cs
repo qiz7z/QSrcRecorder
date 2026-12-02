@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Concurrent;
-using System.Runtime.InteropServices;
 using System.Threading;
 using ScreenRecorder.Interop;
 using ScreenRecorder.Settings;
@@ -8,8 +7,8 @@ using ScreenRecorder.Settings;
 namespace ScreenRecorder.Overlays;
 
 /// <summary>
-/// 鼠标点击高亮引擎：全局低层钩子捕获左键按下，把点击事件投递到采集线程，
-/// 由 RecordingSession 在每帧合帧时绘制扩散光圈（软件合帧，窗口/区域/全屏都进画面）。
+/// 鼠标点击高亮引擎：后台轮询左键按下（不安装全局鼠标钩子，避免拖住系统鼠标消息），
+/// 把点击投递到采集线程，由 RecordingSession 在合帧时绘制扩散光圈。
 /// </summary>
 public sealed class ClickHighlightEngine : IDisposable
 {
@@ -25,15 +24,11 @@ public sealed class ClickHighlightEngine : IDisposable
 
     private readonly ConcurrentQueue<(int X, int Y, long TimeMs)> _clicks = new();
     private readonly List<(int X, int Y, long TimeMs)> _active = new(); // 采集线程独占
-    private readonly AutoResetEvent _threadReady = new(false);
     private readonly object _lifeLock = new();
-    private Win32Native.LowLevelMouseProc? _procRef; // 防止委托被 GC
-    private IntPtr _hook = IntPtr.Zero;
     private Thread? _thread;
     private volatile bool _stop;
-    private volatile uint _threadIdStore;
 
-    /// <summary>安装低层鼠标钩子并启动消息循环线程。</summary>
+    /// <summary>开始轮询左键。不进入系统鼠标钩子链。</summary>
     public void Start()
     {
         lock (_lifeLock)
@@ -41,13 +36,17 @@ public sealed class ClickHighlightEngine : IDisposable
             if (_thread != null)
                 return;
             _stop = false;
-            _thread = new Thread(HookThread) { IsBackground = true, Name = "click-highlight-hook" };
+            _thread = new Thread(PollThread)
+            {
+                IsBackground = true,
+                Name = "click-highlight",
+                Priority = ThreadPriority.AboveNormal,
+            };
             _thread.Start();
-            _threadReady.WaitOne(2000);
         }
     }
 
-    /// <summary>卸载钩子并退出线程。</summary>
+    /// <summary>停止轮询。</summary>
     public void Stop()
     {
         lock (_lifeLock)
@@ -57,47 +56,23 @@ public sealed class ClickHighlightEngine : IDisposable
             _stop = true;
             var handle = _thread;
             _thread = null;
-            if (handle != null && handle.IsAlive && _threadIdStore != 0)
-            {
-                _ = Win32Native.PostThreadMessage(_threadIdStore, 0x0012 /* WM_QUIT */, IntPtr.Zero, IntPtr.Zero);
+            if (handle.IsAlive)
                 handle.Join(1500);
-            }
         }
     }
 
-    private void HookThread()
+    private void PollThread()
     {
-        _threadIdStore = Win32Native.GetCurrentThreadId();
-        _procRef = OnLowLevelMouse;
-        // WH_MOUSE_LL 全局钩子：hMod 必须为 NULL，过程由委托函数指针承载
-        _hook = Win32Native.SetWindowsHookEx(Win32Native.WH_MOUSE_LL, _procRef, IntPtr.Zero, 0);
-
-        _threadReady.Set();
-
-        // 消息循环：低层钩子回调需要线程处理消息才能被分发
+        // 录制开始时左键如果已经按着，不算一次新点击
+        bool wasDown = (Win32Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
         while (!_stop)
         {
-            if (!Win32Native.GetMessage(out var msg, IntPtr.Zero, 0, 0))
-                break; // WM_QUIT
-            _ = Win32Native.TranslateMessage(ref msg);
-            _ = Win32Native.DispatchMessage(ref msg);
+            bool down = (Win32Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
+            if (down && !wasDown && Win32Native.GetCursorPos(out var pt))
+                _clicks.Enqueue((pt.X, pt.Y, Environment.TickCount64));
+            wasDown = down;
+            Thread.Sleep(4);
         }
-
-        if (_hook != IntPtr.Zero)
-        {
-            _ = Win32Native.UnhookWindowsHookEx(_hook);
-            _hook = IntPtr.Zero;
-        }
-    }
-
-    private IntPtr OnLowLevelMouse(int nCode, IntPtr wParam, IntPtr lParam)
-    {
-        if (nCode >= 0 && wParam == (IntPtr)Win32Native.WM_LBUTTONDOWN)
-        {
-            var info = Marshal.PtrToStructure<Win32Native.MSLLHOOKSTRUCT>(lParam);
-            _clicks.Enqueue((info.pt.X, info.pt.Y, Environment.TickCount64));
-        }
-        return Win32Native.CallNextHookEx(_hook, nCode, wParam, lParam);
     }
 
     /// <summary>
@@ -112,6 +87,19 @@ public sealed class ClickHighlightEngine : IDisposable
         // 清理已结束动画的点击；其余保留，供后续帧继续绘制扩散动画
         _active.RemoveAll(c => nowMs - c.TimeMs >= (long)DurationMs);
         return _active;
+    }
+
+    /// <summary>采集线程用来决定这一帧要不要整帧拷贝。没有点击时直接编码原始画面。</summary>
+    internal bool HasActivity(long nowMs)
+    {
+        if (!_clicks.IsEmpty)
+            return true;
+        for (int i = 0; i < _active.Count; i++)
+        {
+            if (nowMs - _active[i].TimeMs < (long)DurationMs)
+                return true;
+        }
+        return false;
     }
 
     public void Dispose() => Stop();

@@ -12,6 +12,12 @@ public sealed class AppSettings
     public int ScaleIndex { get; set; } = 0;  // 0=100% 1=75% 2=50%
     public int Quality { get; set; } = 1;     // QualityPreset 下标
     public int Encoder { get; set; } = 0;     // EncoderKind 下标
+    /// <summary>开始前倒计时秒数。0 表示关闭，点录制后立即开始。</summary>
+    public int CountdownSeconds { get; set; }
+    /// <summary>录满多少分钟后自动停止。0 表示一直录到手动停止。</summary>
+    public int AutoStopMinutes { get; set; }
+    /// <summary>界面主题：starry 星空 / daylight 白昼 / dusk 暮色。</summary>
+    public string Theme { get; set; } = "starry";
     public string OutputFolder { get; set; } = "";
     /// <summary>录制时显示鼠标点击高亮光圈。</summary>
     public bool ClickHighlight { get; set; } = true;

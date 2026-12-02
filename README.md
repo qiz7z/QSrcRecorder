@@ -15,7 +15,7 @@
 
 下载即用，一键开录，把讲解和演示留成清楚的视频。
 
-<a href="https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.3"><img alt="v0.3" src="https://img.shields.io/badge/version-v0.3-00d4ff?style=flat-square&labelColor=0d1117&color=00d4ff"></a>
+<a href="https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4"><img alt="v0.4" src="https://img.shields.io/badge/version-v0.4-00d4ff?style=flat-square&labelColor=0d1117&color=00d4ff"></a>
 <a href="https://dotnet.microsoft.com/"><img alt=".NET 8" src="https://img.shields.io/badge/.NET-8-0d1117?style=flat-square&logo=dotnet&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
 <a href="https://github.com/qiz7z/QSrcRecorder/releases"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0d1117?style=flat-square&logo=windows&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-0d1117?style=flat-square&labelColor=161b22&color=0d1117"></a>
@@ -75,6 +75,22 @@
 
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+
+### ⏱️ 倒计时与定时停止
+
+设置里可选 3 / 5 / 10 秒倒计时，或 1–60 分钟到点自动停。
+
+    </td>
+    <td width="50%" valign="top">
+
+### 🎨 三套主题
+
+星空、白昼、暮色，从标题栏齿轮里切换。
+
+    </td>
+  </tr>
 </table>
 
 ## 🆚 为什么选 QSrcRecorder
@@ -87,11 +103,11 @@
 | 人像 | 画中画只有固定档位 | 预览窗口**自由拖动、缩放** |
 | 画质 | 绑死单一编码器 | **NVENC / QSV / AMF**，失败自动回落 libx264 |
 
-界面为深色科技风星空背景；中文用华文中宋、西文数字用 Times New Roman、标题栏用华文隶书。
+界面默认是深色星空，也可换成白昼或暮色。中文用华文中宋、西文数字用 Times New Roman、标题栏用华文隶书。
 
 ## 🚀 快速开始
 
-**1.** 从 [v0.3 Release](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.3) 下载便携包 **`QSrcRecorder-v0.3.0-win-x64.zip`**（约 137 MB）。
+**1.** 从 [v0.4 Release](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4) 下载便携包 **`QSrcRecorder-v0.4.0-win-x64.zip`**（约 137 MB）。
 
 **2.** 解压到任意目录，双击 `QSrcRecorder.exe` 即可开录——包内已含主程序与 ffmpeg / ffprobe，无需其他下载：
 
@@ -102,7 +118,7 @@ QSrcRecorder/
 └── ffprobe.exe          ← 探测
 ```
 
-> 只想要主程序？也可以单独下载 [`QSrcRecorder-v0.3.0.exe`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.3/QSrcRecorder-v0.3.0.exe)（约 166 MB，自包含运行时），但需自行准备 ffmpeg / ffprobe。
+> 只想要主程序？也可以单独下载 [`QSrcRecorder-v0.4.0.exe`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4/QSrcRecorder-v0.4.0.exe)（约 166 MB，自包含运行时），但需自行准备 ffmpeg / ffprobe。
 >
 > **系统要求**：64 位 Windows 10（1903+）或 Windows 11，支持 DirectX 11 的显卡。
 
@@ -144,8 +160,9 @@ dotnet run --project src/ScreenRecorder
 | 版本 | 状态 | 内容 |
 | :---: | :---: | --- |
 | v0.3 | ✅ 已发布 | 深色星空界面 · 摄像头画中画自由拖缩 · 多显示器 · 点击高亮 |
-| v0.4 | 🚧 规划中 | 定时停止 · 录制倒计时 |
-| v1.0 | 📋 计划中 | 录制历史 · 安装包 · 性能优化 |
+| v0.4 | ✅ 已发布 | 倒计时与定时停止 · 星空 / 白昼 / 暮色 · 跟随圆和点击高亮更顺 |
+| v0.5 | 🚧 规划中 | 摄像头美颜 |
+| v1.0 | 📋 计划中 | 录制历史 · 安装包 |
 
 ## 🤝 参与贡献
 

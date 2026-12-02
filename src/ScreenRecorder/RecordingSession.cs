@@ -165,6 +165,15 @@ internal sealed class FrameWriterQueue : IDisposable
     {
         byte[] buf = Rent(frame.Length);
         Buffer.BlockCopy(frame, 0, buf, 0, frame.Length);
+        CommitFrame(buf);
+    }
+
+    /// <summary>借出一块和输出帧一样大的缓冲，调用方填完后用 <see cref="CommitFrame"/> 入队。</summary>
+    public byte[] RentFrame(int length) => Rent(length);
+
+    /// <summary>把已填好的缓冲入队。队列已关闭时归还缓冲。</summary>
+    public void CommitFrame(byte[] buf)
+    {
         if (!Enqueue(buf, buf.Length))
             Return(buf);
     }
@@ -327,8 +336,9 @@ public sealed class RecordingSession : IDisposable
     private string? _webcamWarning;
     private WebcamCapture? _webcam;
     private bool _ownsWebcam; // 仅内部创建的摄像头才需要 dispose
-    private byte[]? _composeBuffer;
     private Rectangle _monitorRect;
+    private readonly bool _mouseHighlight;
+    private readonly int _cursorRadiusPx;
     private readonly byte _clickB, _clickG, _clickR;
 
     public event Action<RecordingResult>? Completed;
@@ -350,7 +360,19 @@ public sealed class RecordingSession : IDisposable
         _clickColorHex = clickColorHex;
         _sharedWebcam = sharedWebcam;
         (_clickB, _clickG, _clickR) = Overlays.ClickHighlightEngine.ParseColor(clickColorHex);
-        _ = mouseHighlight; // 跟随圆由 UI 覆盖层负责，session 只合帧点击光圈与摄像头
+        _mouseHighlight = mouseHighlight;
+        _cursorRadiusPx = CursorRadiusPx(opts);
+    }
+
+    /// <summary>跟随圆在画面上的半径（物理像素）。窗口录制时覆盖层不会被采集进去，按这个半径画进帧里。</summary>
+    private static int CursorRadiusPx(RecordingOptions opts)
+    {
+        uint dpi = 96;
+        if (opts.Mode == RecordMode.Window && opts.WindowHandle != IntPtr.Zero)
+            dpi = Interop.Win32Native.GetDpiForWindow(opts.WindowHandle);
+        if (dpi < 96)
+            dpi = 96;
+        return Math.Max(8, (int)Math.Round(30.0 * dpi / 96.0));
     }
 
     public void Start()
@@ -418,9 +440,6 @@ public sealed class RecordingSession : IDisposable
 
             int outW = _cropped ? _crop.Width : size.Width;
             int outH = _cropped ? _crop.Height : size.Height;
-            // 区域裁剪或需要叠点击/摄像头时，使用输出尺寸工作缓冲
-            if (_cropped || _clickEngine != null || _webcam != null)
-                _composeBuffer = new byte[outW * outH * 4];
 
             var kind = _opts.Encoder == EncoderKind.Auto
                 ? HardwareEncoderDetector.Detect(_ffmpegPath)
@@ -502,7 +521,7 @@ public sealed class RecordingSession : IDisposable
         long next = Stopwatch.GetTimestamp();
         int outW = _cropped ? _crop.Width : _fullWidth;
         int outH = _cropped ? _crop.Height : _fullHeight;
-        bool needCompose = _composeBuffer != null;
+        bool drawCursor = _mouseHighlight && _opts.Mode == RecordMode.Window;
         var pipCorner = PipCompositor.ParseCorner(_opts.WebcamCorner);
         IntPtr hwnd = _opts.WindowHandle;
 
@@ -527,25 +546,30 @@ public sealed class RecordingSession : IDisposable
                 capture.TryReadFrame(); // 无新帧则复用上一帧内容
                 _captureMs += (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
 
-                byte[] frameToEncode;
-                if (needCompose)
+                long nowMs = Environment.TickCount64;
+                bool clicks = _clickEngine != null && _clickEngine.HasActivity(nowMs);
+                // 只在确实要改画面时复制一帧。点击高亮不再先拷到工作缓冲再拷进编码队列。
+                bool compose = _cropped || _webcam != null || drawCursor || clicks;
+                if (compose)
                 {
-                    var dest = _composeBuffer!;
+                    int len = outW * outH * 4;
+                    byte[] dest = _writer!.RentFrame(len);
                     if (_cropped)
                         PipCompositor.CopyCrop(srcBuffer, _fullWidth, _fullHeight, _crop, dest);
                     else
-                        Buffer.BlockCopy(srcBuffer, 0, dest, 0, outW * outH * 4);
+                        Buffer.BlockCopy(srcBuffer, 0, dest, 0, len);
 
-                    DrawClickOverlays(dest, outW, outH, hwnd);
+                    if (clicks)
+                        DrawClickOverlays(dest, outW, outH, hwnd);
+                    if (drawCursor)
+                        DrawCursorSpot(dest, outW, outH, hwnd);
                     DrawWebcamPip(dest, outW, outH, pipCorner);
-                    frameToEncode = dest;
+                    _writer.CommitFrame(dest);
                 }
                 else
                 {
-                    frameToEncode = srcBuffer;
+                    _writer!.EnqueueFull(srcBuffer);
                 }
-
-                _writer!.EnqueueFull(frameToEncode);
                 _framesWritten++;
 
                 if (capture.SizeChanged)
@@ -624,6 +648,27 @@ public sealed class RecordingSession : IDisposable
                     fx, fy, rippleR, rippleA, _clickB, _clickG, _clickR);
             }
         }
+    }
+
+    /// <summary>窗口录制时把跟随圆画进帧。全屏和区域由屏幕上的小窗口被采集进去，这里不再画第二遍。</summary>
+    private void DrawCursorSpot(byte[] frame, int width, int height, IntPtr hwnd)
+    {
+        if (!Interop.Win32Native.GetCursorPos(out var pt))
+            return;
+        var (fx, fy) = Overlays.ClickHighlightEngine.ScreenToFrame(
+            pt.X, pt.Y, _opts.Mode, _monitorRect, _opts.Scale, _cropped ? _crop : null,
+            hwnd != IntPtr.Zero
+                ? (sx, sy) =>
+                {
+                    var p = new Interop.Win32Native.POINT { X = sx, Y = sy };
+                    _ = Interop.Win32Native.ScreenToClient(hwnd, ref p);
+                    return (p.X, p.Y);
+                }
+                : null);
+        Overlays.ClickHighlightEngine.DrawCircleFill(
+            frame, width, height, width * 4,
+            fx, fy, _cursorRadiusPx * _opts.Scale,
+            110, 230, _clickB, _clickG, _clickR);
     }
 
     private void DrawWebcamPip(byte[] frame, int width, int height, PipCorner corner)
@@ -714,7 +759,6 @@ public sealed class RecordingSession : IDisposable
         _systemAudioCapture?.Stop(); _systemAudioCapture?.Dispose(); _systemAudioCapture = null;
         // 共享实例不在这里 Stop：录制结束后预览窗口还要继续显示画面
         ReleaseOwnedWebcam();
-        _composeBuffer = null;
 
         if (encodeOk && AudioHasContent())
         {

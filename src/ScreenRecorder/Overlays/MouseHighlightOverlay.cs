@@ -1,112 +1,236 @@
 using System;
-using System.Windows;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Shapes;
-using System.Windows.Threading;
+using System.Runtime.InteropServices;
+using System.Threading;
+using ScreenRecorder.Interop;
 
 namespace ScreenRecorder.Overlays;
 
 /// <summary>
-/// 鼠标高亮覆盖层（WPF 版）：全屏透明置顶窗口，实时在鼠标位置绘制半透明色斑。
-/// WPF 原生支持每像素 alpha（AllowsTransparency），无 UpdateLayeredWindow 的
-/// 位图生命周期/残留问题；鼠标不动时不重绘，绝不闪烁。
+/// 鼠标跟随圆。独立线程上的小块分层窗口，圆只画一次，之后只移动窗口位置。
+/// 不占用界面线程，也不铺全屏透明层。
 /// </summary>
-public sealed class MouseHighlightOverlay : System.Windows.Window
+public sealed class MouseHighlightOverlay : IDisposable
 {
-    private readonly DispatcherTimer _timer;
-    private readonly Ellipse _fill;
-    private readonly Ellipse _edge;
-    private int _radius = 30;
-    private System.Windows.Media.Color _color = System.Windows.Media.Color.FromRgb(0xDC, 0x26, 0x26);
-    private double _fillAlpha = 110 / 255.0;
-    private double _edgeAlpha = 230 / 255.0;
-    private System.Windows.Point _lastPos = new(-9999, -9999);
+    private const string ClassName = "QSrcSpot";
+    private const int WsExLayered = 0x00080000;
+    private const int WsExTransparent = 0x00000020;
+    private const int WsExTopmost = 0x00000008;
+    private const int WsExToolWindow = 0x00000080;
+    private const int WsExNoActivate = 0x08000000;
+    private const int WsPopup = unchecked((int)0x80000000);
+    private const int SwShowNoActivate = 4;
+    private const uint PmRemove = 1;
 
-    public MouseHighlightOverlay()
-    {
-        WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = System.Windows.Media.Brushes.Transparent;
-        Topmost = true;
-        ShowInTaskbar = false;
-        ShowActivated = false;
-        IsHitTestVisible = false; // 鼠标穿透，不挡桌面操作
+    private static readonly Win32Native.WndProc WndProcKeepAlive = static (h, m, w, l) =>
+        Win32Native.DefWindowProc(h, m, w, l);
+    private static bool _classRegistered;
 
-        // 全屏覆盖（主屏；Screen.Bounds 是物理像素，WPF 坐标是 DIP，需换算）
-        var area = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
-        var dpiScale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
-        Left = area.X / dpiScale;
-        Top = area.Y / dpiScale;
-        Width = area.Width / dpiScale;
-        Height = area.Height / dpiScale;
-
-        _fill = new Ellipse { StrokeThickness = 0 };
-        _edge = new Ellipse { StrokeThickness = 1.5 };
-        var canvas = new System.Windows.Controls.Canvas();
-        canvas.Children.Add(_fill);
-        canvas.Children.Add(_edge);
-        Content = canvas;
-
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-        _timer.Tick += (_, _) => Render();
-    }
+    private readonly object _life = new();
+    private Thread? _thread;
+    private volatile bool _stop;
+    private byte _r = 0xDC, _g = 0x26, _b = 0x26;
 
     public void SetColor(string hex)
     {
         var (b, g, r) = ClickHighlightEngine.ParseColor(hex);
-        _color = System.Windows.Media.Color.FromRgb(r, g, b);
-        _fill.Fill = new SolidColorBrush(System.Windows.Media.Color.FromArgb((byte)(_fillAlpha * 255), _color.R, _color.G, _color.B));
-        _edge.Stroke = new SolidColorBrush(System.Windows.Media.Color.FromArgb((byte)(_edgeAlpha * 255), _color.R, _color.G, _color.B));
+        _b = b;
+        _g = g;
+        _r = r;
     }
 
-    protected override void OnSourceInitialized(EventArgs e)
+    public void Show()
     {
-        base.OnSourceInitialized(e);
-        // 不激活、不进 Alt-Tab
-        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        _ = ScreenRecorder.Interop.Win32Native.SetWindowLong(
-            hwnd, ScreenRecorder.Interop.Win32Native.GWL_EXSTYLE,
-            ScreenRecorder.Interop.Win32Native.GetWindowLongEx(hwnd)
-            | 0x00000020 /* WS_EX_TRANSPARENT */ | 0x08000000 /* WS_EX_NOACTIVATE */);
-        _timer.Start();
-        Render();
+        lock (_life)
+        {
+            if (_thread != null)
+                return;
+            _stop = false;
+            _thread = new Thread(WindowThread)
+            {
+                IsBackground = true,
+                Name = "mouse-spot",
+                Priority = ThreadPriority.AboveNormal,
+            };
+            _thread.Start();
+        }
     }
 
-    protected override void OnClosed(EventArgs e)
+    public void Close() => Dispose();
+
+    public void Dispose()
     {
-        _timer.Stop();
-        base.OnClosed(e);
+        Thread? thread;
+        lock (_life)
+        {
+            _stop = true;
+            thread = _thread;
+            _thread = null;
+        }
+        if (thread != null && thread.IsAlive)
+            thread.Join(800);
     }
 
-    private void Render()
+    private void WindowThread()
     {
-        if (!IsVisible)
+        EnsureClass();
+        int radius = RadiusForCursor();
+        int side = radius * 2;
+        if (!Win32Native.GetCursorPos(out var start))
+            start = new Win32Native.POINT();
+
+        IntPtr hwnd = Win32Native.CreateWindowEx(
+            WsExLayered | WsExTransparent | WsExTopmost | WsExToolWindow | WsExNoActivate,
+            ClassName, null, WsPopup,
+            start.X - radius, start.Y - radius, side, side,
+            IntPtr.Zero, IntPtr.Zero, Win32Native.GetModuleHandle(IntPtr.Zero), IntPtr.Zero);
+        if (hwnd == IntPtr.Zero)
             return;
-        var physical = System.Windows.Forms.Cursor.Position; // 屏幕物理坐标
-        // 物理像素 → WPF DIP 坐标
-        var dpiScale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
-        var pos = new System.Windows.Point(physical.X / dpiScale, physical.Y / dpiScale);
-        // 死区：鼠标传感器在"手不动"时也有 1-3px 抖动，小于死区视为没动，
-        // 避免圆高频微移造成"颤抖/闪烁"（重绘本身昂贵且可见）
-        if (Math.Abs(pos.X - _lastPos.X) < DeadZone && Math.Abs(pos.Y - _lastPos.Y) < DeadZone)
-            return;
-        _lastPos = pos;
 
-        // 圆以鼠标为中心；Canvas 坐标 = 屏幕坐标 - 窗口左上角
-        double cx = pos.X - Left;
-        double cy = pos.Y - Top;
-        double d = _radius * 2;
-        System.Windows.Controls.Canvas.SetLeft(_fill, cx - _radius);
-        System.Windows.Controls.Canvas.SetTop(_fill, cy - _radius);
-        _fill.Width = d;
-        _fill.Height = d;
-        System.Windows.Controls.Canvas.SetLeft(_edge, cx - _radius + 2);
-        System.Windows.Controls.Canvas.SetTop(_edge, cy - _radius + 2);
-        _edge.Width = d - 4;
-        _edge.Height = d - 4;
+        try
+        {
+            Paint(hwnd, radius);
+            _ = Win32Native.ShowWindow(hwnd, SwShowNoActivate);
+
+            int lastX = int.MinValue, lastY = int.MinValue;
+            int lastMonitorDpi = radius;
+            while (!_stop)
+            {
+                while (Win32Native.PeekMessage(out var msg, IntPtr.Zero, 0, 0, PmRemove))
+                {
+                    _ = Win32Native.TranslateMessage(ref msg);
+                    _ = Win32Native.DispatchMessage(ref msg);
+                }
+
+                if (!Win32Native.GetCursorPos(out var pt))
+                {
+                    Thread.Sleep(8);
+                    continue;
+                }
+
+                int dpiRadius = RadiusForCursor();
+                if (dpiRadius != lastMonitorDpi)
+                {
+                    lastMonitorDpi = dpiRadius;
+                    radius = dpiRadius;
+                    side = radius * 2;
+                    Paint(hwnd, radius);
+                    _ = Win32Native.SetWindowPos(
+                        hwnd, IntPtr.Zero, pt.X - radius, pt.Y - radius, side, side,
+                        Win32Native.SWP_NOACTIVATE | Win32Native.SWP_NOZORDER);
+                    lastX = pt.X;
+                    lastY = pt.Y;
+                }
+                else if (pt.X != lastX || pt.Y != lastY)
+                {
+                    lastX = pt.X;
+                    lastY = pt.Y;
+                    _ = Win32Native.SetWindowPos(
+                        hwnd, IntPtr.Zero, pt.X - radius, pt.Y - radius, 0, 0,
+                        Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE | Win32Native.SWP_NOZORDER);
+                }
+
+                Thread.Sleep(4);
+            }
+        }
+        finally
+        {
+            _ = Win32Native.DestroyWindow(hwnd);
+        }
     }
 
-    /// <summary>鼠标移动死区（DIP 像素）：小于此距离不重绘，抑制传感器抖动造成的闪烁。</summary>
-    private const double DeadZone = 3.0;
+    private int RadiusForCursor()
+    {
+        uint dpi = 96;
+        if (Win32Native.GetCursorPos(out var pt))
+        {
+            IntPtr monitor = Win32Native.MonitorFromPoint(pt, Win32Native.MONITOR_DEFAULTTONEAREST);
+            if (monitor != IntPtr.Zero
+                && Win32Native.GetDpiForMonitor(monitor, Win32Native.MDT_EFFECTIVE_DPI, out uint x, out _) == 0
+                && x >= 96)
+                dpi = x;
+        }
+        return Math.Max(8, (int)Math.Round(30.0 * dpi / 96.0));
+    }
+
+    private void Paint(IntPtr hwnd, int radius)
+    {
+        int side = radius * 2;
+        var header = new Win32Native.BITMAPINFOHEADER
+        {
+            biSize = (uint)Marshal.SizeOf<Win32Native.BITMAPINFOHEADER>(),
+            biWidth = side,
+            biHeight = -side,
+            biPlanes = 1,
+            biBitCount = 32,
+            biCompression = 0,
+        };
+
+        IntPtr screen = Win32Native.GetDC(IntPtr.Zero);
+        IntPtr mem = Win32Native.CreateCompatibleDC(screen);
+        IntPtr dib = Win32Native.CreateDIBSection(screen, ref header, 0, out IntPtr bits, IntPtr.Zero, 0);
+        if (dib == IntPtr.Zero || bits == IntPtr.Zero)
+        {
+            if (dib != IntPtr.Zero)
+                _ = Win32Native.DeleteObject(dib);
+            _ = Win32Native.DeleteDC(mem);
+            _ = Win32Native.ReleaseDC(IntPtr.Zero, screen);
+            return;
+        }
+
+        byte br = _b, bg = _g, rr = _r;
+        unsafe
+        {
+            byte* p = (byte*)bits;
+            double cx = (side - 1) / 2.0;
+            double outer = side / 2.0 - 0.5;
+            double edge = Math.Max(1.5, outer * 0.08);
+            for (int y = 0; y < side; y++)
+            {
+                for (int x = 0; x < side; x++)
+                {
+                    double dx = x - cx, dy = y - cx;
+                    double dist = Math.Sqrt(dx * dx + dy * dy);
+                    byte* dst = p + (y * side + x) * 4;
+                    if (dist > outer)
+                    {
+                        dst[0] = dst[1] = dst[2] = dst[3] = 0;
+                        continue;
+                    }
+                    byte a = (byte)(dist >= outer - edge ? 230 : 110);
+                    dst[0] = (byte)(br * a / 255);
+                    dst[1] = (byte)(bg * a / 255);
+                    dst[2] = (byte)(rr * a / 255);
+                    dst[3] = a;
+                }
+            }
+        }
+
+        IntPtr old = Win32Native.SelectObject(mem, dib);
+        var size = new Win32Native.SIZE { cx = side, cy = side };
+        var srcPt = new Win32Native.POINT();
+        var blend = new Win32Native.BLENDFUNCTION
+        {
+            BlendOp = Win32Native.AC_SRC_OVER,
+            SourceConstantAlpha = 255,
+            AlphaFormat = Win32Native.AC_SRC_ALPHA,
+        };
+        _ = Win32Native.UpdateLayeredWindowNoMove(hwnd, screen, IntPtr.Zero, ref size, mem, ref srcPt, 0, ref blend, Win32Native.ULW_ALPHA);
+        _ = Win32Native.SelectObject(mem, old);
+        _ = Win32Native.DeleteObject(dib);
+        _ = Win32Native.DeleteDC(mem);
+        _ = Win32Native.ReleaseDC(IntPtr.Zero, screen);
+    }
+
+    private static void EnsureClass()
+    {
+        if (_classRegistered)
+            return;
+        var wc = new Win32Native.WNDCLASS
+        {
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(WndProcKeepAlive),
+            hInstance = Win32Native.GetModuleHandle(IntPtr.Zero),
+            lpszClassName = ClassName,
+        };
+        _classRegistered = Win32Native.RegisterClass(ref wc) != 0 || Marshal.GetLastWin32Error() == 1410;
+    }
 }

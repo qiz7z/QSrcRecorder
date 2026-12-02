@@ -13,8 +13,9 @@ namespace ScreenRecorder.UI.Wpf;
 /// </summary>
 public partial class ColorWheelControl : System.Windows.Controls.UserControl
 {
-    private const int WheelSize = 92;
-    private const double InnerRadius = 2.0; // 中心留一点纯色半径
+    private const int DisplaySize = 100;
+    private const int Scale = 3;
+    private const int WheelSize = DisplaySize * Scale;
 
     private WriteableBitmap? _wheel;
     private double _hue;         // 0-360
@@ -24,12 +25,23 @@ public partial class ColorWheelControl : System.Windows.Controls.UserControl
     private bool _draggingBrightness;
 
     public event EventHandler? ColorChanged;
+    /// <summary>松手后再通知外部保存，避免拖动时每个像素都写一次配置。</summary>
+    public event EventHandler? ColorCommitted;
+
+    private byte[]? _straight;
+    private int _stride;
+    private bool _valueApplyQueued;
+    private readonly SolidColorBrush _liveBrush = new();
 
     public ColorWheelControl()
     {
         InitializeComponent();
         _value = 1.0;
-        RenderWheel();
+        Loaded += (_, _) => UpdateIndicator();
+        PreviewBox.Fill = _liveBrush;
+        BrightnessThumb.Fill = _liveBrush;
+        EnsureBase();
+        ApplyValue();
         UpdateBrightnessBar();
         UpdatePreview();
     }
@@ -39,9 +51,10 @@ public partial class ColorWheelControl : System.Windows.Controls.UserControl
     {
         var (b, g, r) = Overlays.ClickHighlightEngine.ParseColor(hex);
         RgbToHsv(r, g, b, out _hue, out _sat, out _value);
-        RenderWheel();
+        ApplyValue();
         UpdateBrightnessBar();
         UpdatePreview();
+        UpdateIndicator();
     }
 
     public string HexValue
@@ -54,85 +67,86 @@ public partial class ColorWheelControl : System.Windows.Controls.UserControl
     }
 
     // ── 色环渲染 ────────────────────────────────
-    private void RenderWheel()
+    /// <summary>色环本身只跟色相和饱和度有关，亮度用缓存相乘，避免拖动时重算。</summary>
+    private void EnsureBase()
     {
-        if (_wheel == null)
-            _wheel = new WriteableBitmap(WheelSize, WheelSize, 96, 96, PixelFormats.Bgra32, null);
-        _wheel.Lock();
-        var px = _wheel.BackBuffer;
-        int stride = _wheel.BackBufferStride;
-        int cx = WheelSize / 2, cy = WheelSize / 2;
-        double outerR = WheelSize / 2.0 - 1;
-
-        unsafe
+        if (_straight != null)
+            return;
+        _wheel = new WriteableBitmap(WheelSize, WheelSize, 96, 96, PixelFormats.Pbgra32, null);
+        _stride = _wheel.BackBufferStride;
+        _straight = new byte[_stride * WheelSize];
+        double cx = (WheelSize - 1) / 2.0, cy = (WheelSize - 1) / 2.0;
+        double outerR = WheelSize / 2.0 - 1.25;
+        for (int y = 0; y < WheelSize; y++)
         {
-            byte* p = (byte*)px;
-            for (int y = 0; y < WheelSize; y++)
+            int row = y * _stride;
+            for (int x = 0; x < WheelSize; x++)
             {
-                for (int x = 0; x < WheelSize; x++)
-                {
-                    double dx = x - cx, dy = y - cy;
-                    double dist = Math.Sqrt(dx * dx + dy * dy);
-                    byte* dst = p + y * stride + x * 4;
-                    if (dist > outerR)
-                    {
-                        dst[0] = dst[1] = dst[2] = 0;
-                        dst[3] = 0;
-                        continue;
-                    }
-                    double sat = dist >= InnerRadius
-                        ? Math.Min(1.0, dist / outerR)
-                        : 0.0;
-                    double hue = Math.Atan2(dy, dx) * 180.0 / Math.PI;
-                    if (hue < 0)
-                        hue += 360.0;
-                    var (r, g, b) = HsvToRgb(hue, sat, _value);
-                    dst[0] = b; dst[1] = g; dst[2] = r;
-                    dst[3] = 255;
-                }
+                double dx = x - cx, dy = y - cy;
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                int i = row + x * 4;
+                double coverage = outerR - dist + 0.85;
+                if (coverage <= 0)
+                    continue;
+                double sat = Math.Clamp(dist / outerR, 0, 1);
+                double hue = Math.Atan2(dy, dx) * 180.0 / Math.PI;
+                if (hue < 0)
+                    hue += 360.0;
+                var (r, g, b) = HsvToRgb(hue, sat, 1.0);
+                _straight[i] = b;
+                _straight[i + 1] = g;
+                _straight[i + 2] = r;
+                _straight[i + 3] = (byte)(Math.Min(1.0, coverage) * 255);
             }
         }
-        _wheel.AddDirtyRect(new Int32Rect(0, 0, WheelSize, WheelSize));
-        _wheel.Unlock();
         WheelImage.Source = _wheel;
-        DrawIndicator();
     }
 
-    private void DrawIndicator()
+    private void ApplyValue()
     {
-        // 用一个小圆点叠加在色环上：简化实现——直接重渲染时把指示点画进位图
-        if (_wheel == null)
+        if (_wheel == null || _straight == null)
             return;
         _wheel.Lock();
-        var px = _wheel.BackBuffer;
-        int stride = _wheel.BackBufferStride;
-        int cx = WheelSize / 2, cy = WheelSize / 2;
-        double outerR = WheelSize / 2.0 - 1;
-        double angle = _hue * Math.PI / 180.0;
-        double radius = _sat * outerR;
-        int ix = cx + (int)Math.Round(Math.Cos(angle) * radius);
-        int iy = cy + (int)Math.Round(Math.Sin(angle) * radius);
-
         unsafe
         {
-            byte* p = (byte*)px;
-            for (int dy = -3; dy <= 3; dy++)
+            byte* dst = (byte*)_wheel.BackBuffer;
+            double v = _value;
+            for (int i = 0; i < _straight.Length; i += 4)
             {
-                for (int dx = -3; dx <= 3; dx++)
-                {
-                    if (dx * dx + dy * dy > 9)
-                        continue;
-                    int x = ix + dx, y = iy + dy;
-                    if (x < 0 || y < 0 || x >= WheelSize || y >= WheelSize)
-                        continue;
-                    byte* dst = p + y * stride + x * 4;
-                    dst[0] = dst[1] = dst[2] = 0;
-                    dst[3] = 255;
-                }
+                byte a = _straight[i + 3];
+                dst[i] = (byte)(_straight[i] * v * a / 255);
+                dst[i + 1] = (byte)(_straight[i + 1] * v * a / 255);
+                dst[i + 2] = (byte)(_straight[i + 2] * v * a / 255);
+                dst[i + 3] = a;
             }
         }
         _wheel.AddDirtyRect(new Int32Rect(0, 0, WheelSize, WheelSize));
         _wheel.Unlock();
+    }
+
+    private void QueueApplyValue()
+    {
+        if (_valueApplyQueued)
+            return;
+        _valueApplyQueued = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            _valueApplyQueued = false;
+            ApplyValue();
+        }, System.Windows.Threading.DispatcherPriority.Render);
+    }
+
+    private void UpdateIndicator()
+    {
+        double size = WheelHost.ActualWidth > 1 ? WheelHost.ActualWidth : DisplaySize;
+        double cx = size / 2.0, cy = size / 2.0;
+        double outerR = size / 2.0 - 1;
+        double angle = _hue * Math.PI / 180.0;
+        double radius = Math.Clamp(_sat, 0, 1) * outerR;
+        double ix = cx + Math.Cos(angle) * radius;
+        double iy = cy + Math.Sin(angle) * radius;
+        Canvas.SetLeft(WheelThumb, ix - WheelThumb.Width / 2);
+        Canvas.SetTop(WheelThumb, iy - WheelThumb.Height / 2);
     }
 
     // ── 亮度条 ──────────────────────────────────
@@ -143,15 +157,14 @@ public partial class ColorWheelControl : System.Windows.Controls.UserControl
         var grad = new LinearGradientBrush(top, Colors.Black, 90.0);
         BrightnessGradient.Background = grad;
 
-        // 亮度条高 92（含 1px 边框），thumb 高 6，留出边距
-        double track = 92 - 8 - 6;
-        BrightnessThumb.Margin = new Thickness(0, 4 + (1.0 - _value) * track, 0, 0);
+        double track = (BrightnessHost.ActualHeight > 1 ? BrightnessHost.ActualHeight : DisplaySize) - BrightnessThumb.Height;
+        BrightnessThumb.Margin = new Thickness(0, (1.0 - _value) * track, 0, 0);
     }
 
     private void UpdatePreview()
     {
         var (r, g, b) = HsvToRgb(_hue, _sat, _value);
-        PreviewBox.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(r, g, b));
+        _liveBrush.Color = System.Windows.Media.Color.FromRgb(r, g, b);
         HexText.Text = $"#{r:X2}{g:X2}{b:X2}";
     }
 
@@ -165,20 +178,21 @@ public partial class ColorWheelControl : System.Windows.Controls.UserControl
     private void Wheel_MouseDown(object sender, MouseButtonEventArgs e)
     {
         _draggingWheel = true;
-        WheelImage.CaptureMouse();
-        PickWheel(e.GetPosition(WheelImage));
+        WheelHost.CaptureMouse();
+        PickWheel(e.GetPosition(WheelHost));
     }
 
     private void Wheel_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         if (_draggingWheel)
-            PickWheel(e.GetPosition(WheelImage));
+            PickWheel(e.GetPosition(WheelHost));
     }
 
     private void Wheel_MouseUp(object sender, MouseButtonEventArgs e)
     {
         _draggingWheel = false;
-        WheelImage.ReleaseMouseCapture();
+        WheelHost.ReleaseMouseCapture();
+        ColorCommitted?.Invoke(this, EventArgs.Empty);
     }
 
     private void PickWheel(System.Windows.Point pos)
@@ -188,14 +202,18 @@ public partial class ColorWheelControl : System.Windows.Controls.UserControl
         double outerR = Math.Min(cx, cy) - 1;
         double dx = pos.X - cx, dy = pos.Y - cy;
         double dist = Math.Sqrt(dx * dx + dy * dy);
-        if (dist > outerR)
-            return;
+        if (dist > outerR && dist > 0)
+        {
+            dx *= outerR / dist;
+            dy *= outerR / dist;
+            dist = outerR;
+        }
 
         _hue = Math.Atan2(dy, dx) * 180.0 / Math.PI;
         if (_hue < 0)
             _hue += 360.0;
         _sat = Math.Min(1.0, dist / outerR);
-        RenderWheel();
+        UpdateIndicator();
         UpdateBrightnessBar();
         NotifyChanged();
     }
@@ -203,7 +221,7 @@ public partial class ColorWheelControl : System.Windows.Controls.UserControl
     private void Brightness_MouseDown(object sender, MouseButtonEventArgs e)
     {
         _draggingBrightness = true;
-        ((Border)sender).CaptureMouse();
+        BrightnessHost.CaptureMouse();
         PickBrightness(e.GetPosition(BrightnessGradient));
     }
 
@@ -216,7 +234,9 @@ public partial class ColorWheelControl : System.Windows.Controls.UserControl
     private void Brightness_MouseUp(object sender, MouseButtonEventArgs e)
     {
         _draggingBrightness = false;
-        ((Border)sender).ReleaseMouseCapture();
+        BrightnessHost.ReleaseMouseCapture();
+        ApplyValue();
+        ColorCommitted?.Invoke(this, EventArgs.Empty);
     }
 
     private void PickBrightness(System.Windows.Point pos)
@@ -225,8 +245,8 @@ public partial class ColorWheelControl : System.Windows.Controls.UserControl
         if (h <= 0)
             return;
         _value = Math.Clamp(1.0 - pos.Y / h, 0.0, 1.0);
-        RenderWheel();
         UpdateBrightnessBar();
+        QueueApplyValue();
         NotifyChanged();
     }
 

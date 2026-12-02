@@ -6,10 +6,25 @@
         WindowStyle="None" ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen"
         Icon="/Assets/QSrcRecorder.ico"
-        Background="#05070C" FontFamily="Times New Roman, 华文中宋"
+        FontFamily="Times New Roman, 华文中宋"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
     <Window.Resources>
         <!-- 设计 token（ui-ux-pro-max：Swiss Minimalism · 录制红 + 波形蓝） -->
+        <SolidColorBrush x:Key="WindowBg" Color="#05070C"/>
+        <SolidColorBrush x:Key="CaptionBg" Color="#F205070C"/>
+        <SolidColorBrush x:Key="CaptionFg" Color="#E7F6FF"/>
+        <SolidColorBrush x:Key="CaptionHover" Color="#1A22D3EE"/>
+        <SolidColorBrush x:Key="FrameBorder" Color="#3322D3EE"/>
+        <SolidColorBrush x:Key="PopupBg" Color="#F0101820"/>
+        <SolidColorBrush x:Key="ModeCardBg" Color="#B010161E"/>
+        <SolidColorBrush x:Key="ModeChipBg" Color="#122028"/>
+        <SolidColorBrush x:Key="ModeChipOn" Color="#134E4A"/>
+        <SolidColorBrush x:Key="CheckBg" Color="#0C141C"/>
+        <SolidColorBrush x:Key="RecordBg" Color="#D00B1218"/>
+        <SolidColorBrush x:Key="RecordHover" Color="#E0122430"/>
+        <SolidColorBrush x:Key="RecordPressed" Color="#E0061018"/>
+        <SolidColorBrush x:Key="RecordFg" Color="#E7F6FF"/>
+        <SolidColorBrush x:Key="Chevron" Color="#94A3B8"/>
         <SolidColorBrush x:Key="TextPrimary" Color="#E7F6FF"/>
         <SolidColorBrush x:Key="TextSecondary" Color="#9FB6C9"/>
         <SolidColorBrush x:Key="TextTertiary" Color="#6E879C"/>
@@ -25,8 +40,8 @@
 
         <!-- 卡片容器 -->
         <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource Panel}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource CardBorder}"/>
+            <Setter Property="Background" Value="{DynamicResource Panel}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource CardBorder}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="8"/>
@@ -38,7 +53,7 @@
         </Style>
 
         <Style x:Key="SectionTitle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Margin" Value="0,0,0,4"/>
@@ -46,7 +61,7 @@
 
         <!-- 字段标签 -->
         <Style x:Key="FieldLabel" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="Margin" Value="2,0,0,2"/>
         </Style>
@@ -55,9 +70,9 @@
         <Style TargetType="ComboBox">
             <Setter Property="Height" Value="30"/>
             <Setter Property="FontSize" Value="12.5"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="Background" Value="{StaticResource FieldBg}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource FieldBorder}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+            <Setter Property="Background" Value="{DynamicResource FieldBg}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldBorder}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -71,12 +86,12 @@
                                         <Border x:Name="bd" Background="{TemplateBinding Background}"
                                                 BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
                                                 CornerRadius="6">
-                                            <Path Data="M0,0 L4,4 L8,0" Stroke="#94A3B8" StrokeThickness="1.5"
+                                            <Path Data="M0,0 L4,4 L8,0" Stroke="{DynamicResource Chevron}" StrokeThickness="1.5"
                                                   HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,1,10,0"/>
                                         </Border>
                                         <ControlTemplate.Triggers>
                                             <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
@@ -89,7 +104,7 @@
                                               Margin="12,0" VerticalAlignment="Center" HorizontalAlignment="Left"/>
                             <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
                                    AllowsTransparency="True" PopupAnimation="Fade">
-                                <Border Background="#F0101820" BorderBrush="{StaticResource Accent}"
+                                <Border Background="{DynamicResource PopupBg}" BorderBrush="{DynamicResource Accent}"
                                         BorderThickness="1" CornerRadius="8" Margin="0,4,8,8" Padding="4"
                                         MinWidth="{TemplateBinding ActualWidth}">
                                     <Border.Effect>
@@ -107,7 +122,7 @@
             <Setter Property="ItemContainerStyle">
                 <Setter.Value>
                     <Style TargetType="ComboBoxItem">
-                        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+                        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
                         <Setter Property="Cursor" Value="Hand"/>
                         <Setter Property="Template">
                             <Setter.Value>
@@ -117,8 +132,8 @@
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsHighlighted" Value="True">
-                                            <Setter TargetName="bd" Property="Background" Value="{StaticResource AccentSubtle}"/>
-                                            <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                                            <Setter TargetName="bd" Property="Background" Value="{DynamicResource AccentSubtle}"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -133,20 +148,20 @@
         <Style TargetType="TextBox">
             <Setter Property="Height" Value="30"/>
             <Setter Property="FontSize" Value="12.5"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-            <Setter Property="CaretBrush" Value="{StaticResource Accent}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+            <Setter Property="CaretBrush" Value="{DynamicResource Accent}"/>
             <Setter Property="Padding" Value="10,6"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
-                        <Border x:Name="bd" Background="{StaticResource FieldBg}" BorderBrush="{TemplateBinding BorderBrush}"
+                        <Border x:Name="bd" Background="{DynamicResource FieldBg}" BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="1" CornerRadius="6">
                             <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -157,11 +172,11 @@
         <!-- 次级按钮 -->
         <Style x:Key="BtnSecondary" TargetType="Button">
             <Setter Property="Height" Value="30"/>
-            <Setter Property="Background" Value="{StaticResource FieldBg}"/>
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="Background" Value="{DynamicResource FieldBg}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="BorderBrush" Value="{StaticResource FieldBorder}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource FieldBorder}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -171,11 +186,11 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="{StaticResource HoverBg}"/>
-                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource HoverBg}"/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#1A2834"/>
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource HoverBg}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -193,33 +208,33 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="bd" Background="#B010161E" BorderBrush="#334155"
+                        <Border x:Name="bd" Background="{DynamicResource ModeCardBg}" BorderBrush="{DynamicResource FieldBorder}"
                                 BorderThickness="1" CornerRadius="8" Padding="8,4" MinHeight="40"
                                 VerticalAlignment="Stretch">
                             <Border.Effect>
                                 <DropShadowEffect BlurRadius="8" ShadowDepth="0" Opacity="0.25" Color="#22D3EE"/>
                             </Border.Effect>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border x:Name="chip" Width="26" Height="26" CornerRadius="4" Background="#122028"
+                                <Border x:Name="chip" Width="26" Height="26" CornerRadius="4" Background="{DynamicResource ModeChipBg}"
                                         VerticalAlignment="Center">
                                     <ContentControl x:Name="icon" Content="{TemplateBinding Tag}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                                 </Border>
                                 <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
                                     <TextBlock x:Name="title" Text="{TemplateBinding Content}" FontSize="14"
-                                               FontWeight="Regular" Foreground="{StaticResource TextPrimary}"/>
+                                               FontWeight="Regular" Foreground="{DynamicResource TextPrimary}"/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="{StaticResource HoverBg}"/>
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource HoverBg}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                                 <Setter TargetName="bd" Property="BorderThickness" Value="1.5"/>
-                                <Setter TargetName="bd" Property="Background" Value="{StaticResource AccentSubtle}"/>
-                                <Setter TargetName="chip" Property="Background" Value="#134E4A"/>
-                                <Setter TargetName="title" Property="Foreground" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource AccentSubtle}"/>
+                                <Setter TargetName="chip" Property="Background" Value="{DynamicResource ModeChipOn}"/>
+                                <Setter TargetName="title" Property="Foreground" Value="{DynamicResource Accent}"/>
                                 <Setter TargetName="title" Property="FontWeight" Value="SemiBold"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -229,7 +244,7 @@
         </Style>
 
         <Style TargetType="CheckBox">
-            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -237,7 +252,7 @@
                     <ControlTemplate TargetType="CheckBox">
                         <StackPanel Orientation="Horizontal">
                             <Border x:Name="box" Width="18" Height="18" CornerRadius="5"
-                                    BorderBrush="#334155" BorderThickness="1.5" Background="#0C141C"
+                                    BorderBrush="{DynamicResource FieldBorder}" BorderThickness="1.5" Background="{DynamicResource CheckBg}"
                                     VerticalAlignment="Center">
                                 <TextBlock x:Name="mark" Text="✓" FontSize="12" FontWeight="Bold"
                                            Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -247,12 +262,12 @@
                         </StackPanel>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="box" Property="Background" Value="{StaticResource Accent}"/>
-                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="box" Property="Background" Value="{DynamicResource Accent}"/>
+                                <Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                                 <Setter TargetName="mark" Property="Visibility" Value="Visible"/>
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="box" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -265,14 +280,14 @@
             <Setter Property="Padding" Value="10,0"/>
             <Setter Property="HorizontalAlignment" Value="Right"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
             <Setter Property="FontSize" Value="15"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Background" Value="{StaticResource Brand}"/>
+            <Setter Property="Background" Value="{DynamicResource Brand}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bd" CornerRadius="6" Background="#D00B1218" BorderBrush="{StaticResource Accent}" BorderThickness="1"
+                        <Border x:Name="bd" CornerRadius="6" Background="{DynamicResource RecordBg}" BorderBrush="{DynamicResource Accent}" BorderThickness="1"
                                 Padding="{TemplateBinding Padding}">
                             <Border.Effect>
                                 <DropShadowEffect BlurRadius="6" ShadowDepth="0" Opacity="0.28" Color="#22D3EE"/>
@@ -281,10 +296,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#E0122430"/>
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource RecordHover}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#E0061018"/>
+                                <Setter TargetName="bd" Property="Background" Value="{DynamicResource RecordPressed}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -294,7 +309,7 @@
 
         <!-- 图标（矢量 Path，20×20 视区，线宽 1.5） -->
         <Style x:Key="Icon" TargetType="Path">
-            <Setter Property="Stroke" Value="{StaticResource TextSecondary}"/>
+            <Setter Property="Stroke" Value="{DynamicResource TextSecondary}"/>
             <Setter Property="StrokeThickness" Value="1.5"/>
             <Setter Property="StrokeStartLineCap" Value="Round"/>
             <Setter Property="StrokeEndLineCap" Value="Round"/>
@@ -316,9 +331,9 @@
         </Canvas>
     </Window.Resources>
 
-    <Grid>
-        <Image Source="/Assets/hud-bg.png" Stretch="UniformToFill"/>
-        <Border BorderBrush="#3322D3EE" BorderThickness="1">
+    <Grid Background="{DynamicResource WindowBg}">
+        <Image x:Name="HudBg" Source="/Assets/hud-bg.png" Stretch="UniformToFill"/>
+        <Border BorderBrush="{DynamicResource FrameBorder}" BorderThickness="1">
         <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="32"/>
@@ -326,23 +341,63 @@
         </Grid.RowDefinitions>
 
         <!-- 自定义标题栏：华文隶书名称紧挨窗口按钮 -->
-        <Grid Grid.Row="0" Background="#F205070C" MouseLeftButtonDown="Caption_MouseLeftButtonDown">
+        <Grid Grid.Row="0" Background="{DynamicResource CaptionBg}" MouseLeftButtonDown="Caption_MouseLeftButtonDown">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                 <Image x:Name="CaptionMark" Width="16" Height="16" VerticalAlignment="Center"
                        RenderOptions.BitmapScalingMode="Fant"/>
                 <TextBlock Text="QSrcRecorder" FontFamily="华文隶书" FontSize="16" FontWeight="Normal"
-                           Foreground="#E7F6FF" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                           Foreground="{DynamicResource CaptionFg}" Margin="8,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Grid Width="46" Height="32">
+                <Button x:Name="BtnSettings" Cursor="Hand" Click="Settings_Click"
+                        ToolTip="设置" AutomationProperties.Name="设置">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="bd" Background="Transparent">
+                                <Path Width="16" Height="16" Fill="{DynamicResource CaptionFg}" Stretch="Uniform"
+                                      Data="M19.14,12.94c0.04-0.31,0.06-0.63,0.06-0.94c0-0.31-0.02-0.63-0.06-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81C14.36,2.57,14.16,2.4,13.92,2.4h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.74,8.87C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.82,11.69,4.82,12s0.02,0.64,0.07,0.94l-2.03,1.58c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.44-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.49-0.12-0.63L19.14,12.94z M12,15.6c-1.98,0-3.6-1.62-3.6-3.6s1.62-3.6,3.6-3.6s3.6,1.62,3.6,3.6S13.98,15.6,12,15.6z"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource CaptionHover}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+                <Ellipse x:Name="SettingsMark" Width="6" Height="6" Fill="#22D3EE" IsHitTestVisible="False"
+                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,8,0"
+                         Visibility="Collapsed"/>
+                </Grid>
+                <Popup x:Name="SettingsPopup" PlacementTarget="{Binding ElementName=BtnSettings}"
+                       Placement="Bottom" HorizontalOffset="-180" VerticalOffset="4"
+                       StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade">
+                    <Border Background="{DynamicResource PopupBg}" BorderBrush="{DynamicResource Accent}" BorderThickness="1"
+                            CornerRadius="10" Padding="12" Width="220">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="16" ShadowDepth="0" Opacity="0.45" Color="#22D3EE"/>
+                        </Border.Effect>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource SectionTitle}" Text="录制设置"/>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="倒计时"/>
+                            <ComboBox x:Name="CboCountdown"/>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="定时停止" Margin="2,8,0,2"/>
+                            <ComboBox x:Name="CboAutoStop"/>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="主题" Margin="2,8,0,2"/>
+                            <ComboBox x:Name="CboTheme"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
                 <Button Width="46" Height="32" Cursor="Hand" Click="Minimize_Click" ToolTip="最小化">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
                             <Border x:Name="bd" Background="Transparent">
-                                <TextBlock Text="—" Foreground="#E7F6FF" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock Text="—" Foreground="{DynamicResource CaptionFg}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="bd" Property="Background" Value="#1A22D3EE"/>
+                                    <Setter TargetName="bd" Property="Background" Value="{DynamicResource CaptionHover}"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -352,7 +407,7 @@
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
                             <Border x:Name="bd" Background="Transparent">
-                                <TextBlock Text="✕" Foreground="#E7F6FF" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <TextBlock Text="✕" Foreground="{DynamicResource CaptionFg}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
@@ -365,7 +420,7 @@
             </StackPanel>
         </Grid>
 
-        <Grid Grid.Row="1" Margin="14,6,14,6">
+        <Grid Grid.Row="1" Margin="14,6,14,6" PreviewMouseLeftButtonDown="Content_PreviewMouseLeftButtonDown">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
@@ -411,9 +466,9 @@
                             <DockPanel>
                                 <Button Style="{StaticResource BtnSecondary}" DockPanel.Dock="Right" Width="86"
                                         Content="选择…" Click="PickWindow_Click"/>
-                                <Border Height="30" CornerRadius="6" Background="{StaticResource FieldBg}" Margin="0,0,8,0">
+                                <Border Height="30" CornerRadius="6" Background="{DynamicResource FieldBg}" Margin="0,0,8,0">
                                     <TextBlock x:Name="WindowName" Text="（未选择）" FontSize="12.5"
-                                               Foreground="{StaticResource TextSecondary}"
+                                               Foreground="{DynamicResource TextSecondary}"
                                                VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"/>
                                 </Border>
                             </DockPanel>
@@ -461,7 +516,7 @@
                             <Button Style="{StaticResource BtnSecondary}" DockPanel.Dock="Right" Width="86"
                                     VerticalAlignment="Top"
                                     Content="浏览…" Click="Browse_Click"/>
-                            <TextBox x:Name="TxtFolder" Margin="0,0,10,0" BorderBrush="{StaticResource FieldBorder}"
+                            <TextBox x:Name="TxtFolder" Margin="0,0,10,0" BorderBrush="{DynamicResource FieldBorder}"
                                      FontFamily="Times New Roman, 华文中宋" FontSize="13"
                                      TextChanged="TxtFolder_TextChanged" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=Text}"
                                      TextWrapping="Wrap" Height="Auto" MinHeight="32"
@@ -476,12 +531,12 @@
                         <TextBlock Style="{StaticResource SectionTitle}" Text="声音与画面"/>
                         <StackPanel>
                             <CheckBox x:Name="ChkAudioRecord" Content="同时录制麦克风声音" FontSize="12.5"
-                                      Foreground="{StaticResource TextPrimary}" Cursor="Hand"
+                                      Foreground="{DynamicResource TextPrimary}" Cursor="Hand"
                                       Checked="AudioRecord_Changed" Unchecked="AudioRecord_Changed"/>
                             <TextBlock x:Name="AudioStatusText" FontSize="11.5" Margin="0,4,0,0"
-                                       Foreground="{StaticResource TextTertiary}" Visibility="Collapsed"/>
+                                       Foreground="{DynamicResource TextTertiary}" Visibility="Collapsed"/>
                             <CheckBox x:Name="ChkSystemAudioRecord" Content="同时录制系统声音" FontSize="12.5"
-                                      Foreground="{StaticResource TextPrimary}" Cursor="Hand" Margin="0,6,0,0"
+                                      Foreground="{DynamicResource TextPrimary}" Cursor="Hand" Margin="0,6,0,0"
                                       Checked="SystemAudioRecord_Changed" Unchecked="SystemAudioRecord_Changed"/>
                             <!-- 音效调节折叠开关 -->
                             <DockPanel Margin="0,8,0,0">
@@ -490,13 +545,13 @@
                                         Click="AudioEffectToggle_Click">
                                     <TextBlock x:Name="AudioEffectToggleText" Text="音效 ▾" FontSize="11.5"/>
                                 </Button>
-                                <TextBlock Text="音效调节" FontSize="12" Foreground="{StaticResource TextSecondary}"
+                                <TextBlock Text="音效调节" FontSize="12" Foreground="{DynamicResource TextSecondary}"
                                            VerticalAlignment="Center"/>
                             </DockPanel>
                             <!-- 音效面板（默认收起，点击展开） -->
-                            <Border x:Name="AudioEffectPanel" BorderBrush="{StaticResource FieldBorder}"
+                            <Border x:Name="AudioEffectPanel" BorderBrush="{DynamicResource FieldBorder}"
                                     BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,6,0,0"
-                                    Background="#CC0C141C" Visibility="Collapsed">
+                                    Background="{DynamicResource FieldBg}" Visibility="Collapsed">
                                 <StackPanel>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
@@ -506,7 +561,7 @@
                                         </Grid.ColumnDefinitions>
                                         <!-- 麦克风列 -->
                                         <StackPanel Grid.Column="0">
-                                            <TextBlock Text="麦克风" FontSize="11.5" Foreground="{StaticResource TextSecondary}"
+                                            <TextBlock Text="麦克风" FontSize="11.5" Foreground="{DynamicResource TextSecondary}"
                                                        Margin="0,0,0,3"/>
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
@@ -517,19 +572,19 @@
                                                         TickFrequency="0.1" IsSnapToTickEnabled="True" Margin="0,0,6,0"
                                                         Height="22" VerticalAlignment="Center" SmallChange="0.1" LargeChange="0.5"/>
                                                 <TextBlock x:Name="MicVolText" Grid.Column="1" Text="音量 1.0×" FontSize="11"
-                                                           Foreground="{StaticResource TextTertiary}" VerticalAlignment="Center"/>
+                                                           Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
                                             </Grid>
                                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                                <TextBlock Text="降噪门" FontSize="11" Foreground="{StaticResource TextTertiary}"
+                                                <TextBlock Text="降噪门" FontSize="11" Foreground="{DynamicResource TextTertiary}"
                                                            Margin="0,0,3,0" VerticalAlignment="Center"/>
                                                 <CheckBox x:Name="ChkMicNoiseGate" Content="开" FontSize="11.5"
-                                                          Foreground="{StaticResource TextPrimary}" Cursor="Hand"
+                                                          Foreground="{DynamicResource TextPrimary}" Cursor="Hand"
                                                           Checked="MicNoiseGate_Changed" Unchecked="MicNoiseGate_Changed"/>
                                             </StackPanel>
                                         </StackPanel>
                                         <!-- 系统声音列 -->
                                         <StackPanel Grid.Column="2">
-                                            <TextBlock Text="系统声音" FontSize="11.5" Foreground="{StaticResource TextSecondary}"
+                                            <TextBlock Text="系统声音" FontSize="11.5" Foreground="{DynamicResource TextSecondary}"
                                                        Margin="0,0,0,3"/>
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
@@ -540,24 +595,24 @@
                                                         TickFrequency="0.1" IsSnapToTickEnabled="True" Margin="0,0,6,0"
                                                         Height="22" VerticalAlignment="Center" SmallChange="0.1" LargeChange="0.5"/>
                                                 <TextBlock x:Name="SysVolText" Grid.Column="1" Text="音量 1.0×" FontSize="11"
-                                                           Foreground="{StaticResource TextTertiary}" VerticalAlignment="Center"/>
+                                                           Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
                                             </Grid>
                                             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                                <TextBlock Text="低音" FontSize="11" Foreground="{StaticResource TextTertiary}"
+                                                <TextBlock Text="低音" FontSize="11" Foreground="{DynamicResource TextTertiary}"
                                                            Margin="0,0,3,0" VerticalAlignment="Center"/>
                                                 <Button x:Name="BtnBassDown" Style="{StaticResource BtnSecondary}" Content="−" Width="26" Height="26" Padding="0"
                                                         FontSize="13" Click="BtnBassDown_Click"/>
                                                 <TextBlock x:Name="SysBassText" Text="0" FontSize="11" Width="16"
-                                                           Foreground="{StaticResource TextSecondary}" TextAlignment="Center"
+                                                           Foreground="{DynamicResource TextSecondary}" TextAlignment="Center"
                                                            VerticalAlignment="Center"/>
                                                 <Button x:Name="BtnBassUp" Style="{StaticResource BtnSecondary}" Content="+" Width="26" Height="26" Padding="0"
                                                         FontSize="13" Click="BtnBassUp_Click"/>
-                                                <TextBlock Text="高音" FontSize="11" Foreground="{StaticResource TextTertiary}"
+                                                <TextBlock Text="高音" FontSize="11" Foreground="{DynamicResource TextTertiary}"
                                                            Margin="8,0,3,0" VerticalAlignment="Center"/>
                                                 <Button x:Name="BtnTrebleDown" Style="{StaticResource BtnSecondary}" Content="−" Width="26" Height="26" Padding="0"
                                                         FontSize="13" Click="BtnTrebleDown_Click"/>
                                                 <TextBlock x:Name="SysTrebleText" Text="0" FontSize="11" Width="16"
-                                                           Foreground="{StaticResource TextSecondary}" TextAlignment="Center"
+                                                           Foreground="{DynamicResource TextSecondary}" TextAlignment="Center"
                                                            VerticalAlignment="Center"/>
                                                 <Button x:Name="BtnTrebleUp" Style="{StaticResource BtnSecondary}" Content="+" Width="26" Height="26" Padding="0"
                                                         FontSize="13" Click="BtnTrebleUp_Click"/>
@@ -570,7 +625,7 @@
                         <!-- 摄像头人像画中画 -->
                         <StackPanel Margin="0,10,0,0">
                             <CheckBox x:Name="ChkWebcam" Content="同时录制摄像头人像" FontSize="12.5"
-                                      Foreground="{StaticResource TextPrimary}" Cursor="Hand"
+                                      Foreground="{DynamicResource TextPrimary}" Cursor="Hand"
                                       Checked="Webcam_Changed" Unchecked="Webcam_Changed"/>
                             <StackPanel x:Name="WebcamOptionsPanel" Margin="2,6,0,0" Visibility="Collapsed">
                                 <Grid Margin="0,0,0,4">
@@ -578,27 +633,27 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="设备" FontSize="11.5" Foreground="{StaticResource TextSecondary}"
+                                    <TextBlock Text="设备" FontSize="11.5" Foreground="{DynamicResource TextSecondary}"
                                                VerticalAlignment="Center" Margin="0,0,8,0"/>
                                     <ComboBox x:Name="CboWebcamDevice" Grid.Column="1" Height="26" FontSize="12"
                                               SelectionChanged="WebcamOption_Changed"/>
                                 </Grid>
-                                <TextBlock Margin="0,2,0,0" FontSize="11.5" Foreground="{StaticResource TextTertiary}" TextWrapping="Wrap"
+                                <TextBlock Margin="0,2,0,0" FontSize="11.5" Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap"
                                            Text="拖动预览窗口调整位置，拖拽四边或四角调整大小"/>
                                 <CheckBox x:Name="ChkWebcamMirror" Content="水平镜像" FontSize="12"
-                                          Foreground="{StaticResource TextPrimary}" Cursor="Hand"
+                                          Foreground="{DynamicResource TextPrimary}" Cursor="Hand"
                                           Checked="WebcamOption_Changed" Unchecked="WebcamOption_Changed"/>
                                 <TextBlock x:Name="WebcamStatusText" FontSize="11" Margin="0,4,0,0"
-                                           Foreground="{StaticResource TextTertiary}" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap"
                                            Visibility="Collapsed"/>
                             </StackPanel>
                         </StackPanel>
                         <StackPanel Margin="0,10,0,0">
                             <CheckBox x:Name="ChkMouseHighlight" Content="鼠标跟随圆（常驻高亮）" FontSize="12.5"
-                                      Foreground="{StaticResource TextPrimary}" Cursor="Hand" Margin="0,0,0,6"
+                                      Foreground="{DynamicResource TextPrimary}" Cursor="Hand" Margin="0,0,0,6"
                                       Checked="MouseHighlight_Changed" Unchecked="MouseHighlight_Changed"/>
                             <CheckBox x:Name="ChkClickHighlight" Content="鼠标点击高亮" FontSize="12.5"
-                                      Foreground="{StaticResource TextPrimary}" Cursor="Hand"
+                                      Foreground="{DynamicResource TextPrimary}" Cursor="Hand"
                                       Checked="ClickHighlight_Changed" Unchecked="ClickHighlight_Changed"/>
                             <StackPanel x:Name="ColorRow" Margin="2,8,0,0">
                                 <DockPanel>
@@ -608,7 +663,7 @@
                                             <Border x:Name="ColorDot" Width="12" Height="12" CornerRadius="6"
                                                     BorderBrush="#E2E8F0" BorderThickness="1" VerticalAlignment="Center"/>
                                             <TextBlock x:Name="ColorToggleText" Text="颜色 ▾" FontSize="12"
-                                                       Foreground="{StaticResource TextPrimary}" Margin="7,0,0,0"
+                                                       Foreground="{DynamicResource TextPrimary}" Margin="7,0,0,0"
                                                        VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
@@ -689,7 +744,8 @@
                                     </StackPanel>
                                 </DockPanel>
                                 <wpf:ColorWheelControl x:Name="ColorWheel" Margin="0,10,0,0"
-                                                       ColorChanged="ColorWheel_ColorChanged"/>
+                                                       ColorChanged="ColorWheel_ColorChanged"
+                                                       ColorCommitted="ColorWheel_ColorCommitted"/>
                             </StackPanel>
                         </StackPanel>
                     </StackPanel>
@@ -704,19 +760,19 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" FontSize="12" VerticalAlignment="Center">
-                <Hyperlink x:Name="OpenFolderLink" Foreground="{StaticResource Accent}" TextDecorations="None"
+                <Hyperlink x:Name="OpenFolderLink" Foreground="{DynamicResource Accent}" TextDecorations="None"
                            Click="OpenFolder_Click" Cursor="Hand">打开输出文件夹</Hyperlink>
             </TextBlock>
             <TextBlock Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
-                       Margin="12,0,12,0" FontSize="11.5" Foreground="{StaticResource TextTertiary}"
-                       Text="F9 开始 / 停止　·　F10 暂停 / 继续　·　v0.1.4"/>
+                       Margin="12,0,12,0" FontSize="11.5" Foreground="{DynamicResource TextTertiary}"
+                       Text="F9 开始 / 停止　·　F10 暂停 / 继续　·　v0.4"/>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <Image x:Name="CornerMark" Width="16" Height="16" Opacity="0.55" Margin="0,0,8,0"
                        VerticalAlignment="Center" RenderOptions.BitmapScalingMode="Fant"/>
                 <Button x:Name="RecordButton" Style="{StaticResource BtnRecord}" Click="RecordButton_Click">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse Width="6" Height="6" Fill="#22D3EE" Margin="0,0,6,0"/>
-                        <TextBlock Text="开始录制" Foreground="#E7F6FF" FontSize="12"/>
+                        <Ellipse Width="6" Height="6" Fill="{DynamicResource Accent}" Margin="0,0,6,0"/>
+                        <TextBlock Text="开始录制" Foreground="{DynamicResource RecordFg}" FontSize="12"/>
                     </StackPanel>
                 </Button>
             </StackPanel>
