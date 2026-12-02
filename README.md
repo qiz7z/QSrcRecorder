@@ -11,9 +11,7 @@
   </tr>
 </table>
 
-**拾光留影 · Windows 轻量录屏工具**
-
-下载即用，一键开录，把讲解和演示留成清楚的视频。
+Windows 录屏工具。解压就能用，不用安装 .NET。
 
 <a href="https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4"><img alt="v0.4" src="https://img.shields.io/badge/version-v0.4-00d4ff?style=flat-square&labelColor=0d1117&color=00d4ff"></a>
 <a href="https://dotnet.microsoft.com/"><img alt=".NET 8" src="https://img.shields.io/badge/.NET-8-0d1117?style=flat-square&logo=dotnet&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
@@ -22,116 +20,42 @@
 
 </div>
 
----
+## 下载
 
-## ✨ 功能亮点
+64 位 Windows 10（1903 及以上）或 Windows 11，显卡支持 DirectX 11。
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-
-### 🎬 硬件加速编码
-
-输出 H.264 MP4。优先调用 NVENC、Intel Quick Sync 或 AMD AMF；硬件编码不可用时自动回落 libx264，保证一定能出片。
-
-    </td>
-    <td width="50%" valign="top">
-
-### 🎙️ 双通道分轨录音
-
-系统声音与麦克风各自采集、分别调音量，后期不再为混音发愁。
-
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-
-### 📷 摄像头画中画
-
-预览窗口自由拖动、四边四角自由缩放，成片严格按你摆的位置和大小叠加人像。
-
-    </td>
-    <td width="50%" valign="top">
-
-### ✨ 点击高亮
-
-鼠标点击带自定义颜色光圈，观众一眼看清你点了哪里，演示和教学更清楚。
-
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-
-### 🖥️ 三种录制范围
-
-全屏、框选区域，或锁定某个窗口，随内容形态自由选择。
-
-    </td>
-    <td width="50%" valign="top">
-
-### 🧭 多显示器支持
-
-自动列出已连接的显示器，指定录哪一块，多屏工作流不乱。
-
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-
-### ⏱️ 倒计时与定时停止
-
-设置里可选 3 / 5 / 10 秒倒计时，或 1–60 分钟到点自动停。
-
-    </td>
-    <td width="50%" valign="top">
-
-### 🎨 三套主题
-
-星空、白昼、暮色，从标题栏齿轮里切换。
-
-    </td>
-  </tr>
-</table>
-
-## 🆚 为什么选 QSrcRecorder
-
-| | 常见做法 | QSrcRecorder |
-| --- | :---: | --- |
-| 安装 | 先装运行时或整套套件 | **自包含单文件**，不装 .NET 8 |
-| 上手 | 功能堆叠，界面很重 | 960×540 一屏设置，**打开就能录** |
-| 声音 | 系统声人声混一条 | **双轨分录**，音量各自可调 |
-| 人像 | 画中画只有固定档位 | 预览窗口**自由拖动、缩放** |
-| 画质 | 绑死单一编码器 | **NVENC / QSV / AMF**，失败自动回落 libx264 |
-
-界面默认是深色星空，也可换成白昼或暮色。中文用华文中宋、西文数字用 Times New Roman、标题栏用华文隶书。
-
-## 🚀 快速开始
-
-**1.** 从 [v0.4 Release](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4) 下载便携包 **`QSrcRecorder-v0.4.0-win-x64.zip`**（约 137 MB）。
-
-**2.** 解压到任意目录，双击 `QSrcRecorder.exe` 即可开录——包内已含主程序与 ffmpeg / ffprobe，无需其他下载：
+从 [v0.4](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4) 下载 [`QSrcRecorder-v0.4.0-win-x64.zip`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4/QSrcRecorder-v0.4.0-win-x64.zip)（约 137 MB），解压后三个文件放在一起：
 
 ```text
-QSrcRecorder/
-├── QSrcRecorder.exe     ← 主程序
-├── ffmpeg.exe           ← 编码
-└── ffprobe.exe          ← 探测
+QSrcRecorder.exe    主程序，运行时已经打在里面
+ffmpeg.exe          编码，必须和主程序同目录
+ffprobe.exe         探测编码器，同样必须同目录
 ```
 
-> 只想要主程序？也可以单独下载 [`QSrcRecorder-v0.4.0.exe`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4/QSrcRecorder-v0.4.0.exe)（约 166 MB，自包含运行时），但需自行准备 ffmpeg / ffprobe。
->
-> **系统要求**：64 位 Windows 10（1903+）或 Windows 11，支持 DirectX 11 的显卡。
+双击 `QSrcRecorder.exe`。选全屏、区域或窗口，按 F9 或点「开始录制」。视频是 H.264 MP4，保存在你设的文件夹里。
 
-## ⌨️ 快捷键
+只要主程序的话，可以下 [`QSrcRecorder-v0.4.0.exe`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4/QSrcRecorder-v0.4.0.exe)（约 166 MB）。ffmpeg 和 ffprobe 仍要自己放到旁边，否则能开窗口，不能录。
 
-| 按键 | 动作 |
-| :---: | --- |
-| `F9` | 开始 / 停止录制 |
-| `F10` | 暂停 / 继续 |
+## 能做什么
 
-## 🛠️ 从源码构建
+录制范围是全屏、自己框一块，或指定一个窗口。多块屏幕时从列表里选要录的那块。帧率、分辨率缩放、画质和编码器都在主界面上。编码器优先用 NVENC、Intel Quick Sync 或 AMD AMF，探测不到就用 libx264。
 
-需要 .NET 8 SDK；`tools/ffmpeg/` 下需已有 `ffmpeg.exe` 与 `ffprobe.exe`（发布时复制到输出目录，不打进单文件）。
+麦克风和系统声音分开采集，音量各自可调，系统声音还可以调高低音。两条声音在成片里混成一条音轨，不是两条独立音轨。
+
+摄像头画中画可以拖预览窗口改位置，拖四边或四角改大小。鼠标可以带一圈跟随颜色；点击时成片里会有一圈扩散的高亮，颜色用色环或预设色块选。
+
+标题栏齿轮里有三项：开录前倒计时（3 / 5 / 10 秒，倒计时中再按 F9 或点一下数字会取消）、定时停止（1 / 5 / 10 / 30 / 60 分钟，按实际录制时长算，暂停不计）、主题（星空、白昼、暮色）。
+
+| 按键 | 作用 |
+| --- | --- |
+| F9 | 开始或停止。倒计时还没结束时再按一次是取消 |
+| F10 | 暂停或继续 |
+
+界面中文是华文中宋，数字是 Times New Roman，标题栏是华文隶书。
+
+## 从源码构建
+
+需要 .NET 8 SDK。`tools/ffmpeg/` 里要有 `ffmpeg.exe` 和 `ffprobe.exe`，发布时会拷到输出目录，不会打进主程序。
 
 ```bash
 git clone https://github.com/qiz7z/QSrcRecorder.git
@@ -139,43 +63,23 @@ cd QSrcRecorder
 dotnet publish src/ScreenRecorder -c Release
 ```
 
-产物统一输出到仓库根目录的 `publish/`。本地调试直接：
+成品在仓库根目录的 `publish/`。调试：
 
 ```bash
 dotnet run --project src/ScreenRecorder
 ```
 
-## 🧭 技术栈
+采集用 Windows Graphics Capture，音频用 NAudio（WASAPI），编码用 ffmpeg。
 
-| 层 | 技术 |
-| --- | --- |
-| 界面 | WPF + WinForms 混合，深色星空主题 |
-| 屏幕采集 | Windows Graphics Capture（D3D11 互操作，CsWin32 生成） |
-| 音频采集 | NAudio（WASAPI Loopback / Capture） |
-| 编码 | ffmpeg —— NVENC · QSV · AMF · libx264 |
-| 测试 | xUnit（41 项）+ 端到端冒烟测试 |
-
-## 📋 路线图
+## 版本
 
 | 版本 | 状态 | 内容 |
-| :---: | :---: | --- |
-| v0.3 | ✅ 已发布 | 深色星空界面 · 摄像头画中画自由拖缩 · 多显示器 · 点击高亮 |
-| v0.4 | ✅ 已发布 | 倒计时与定时停止 · 星空 / 白昼 / 暮色 · 跟随圆和点击高亮更顺 |
-| v0.5 | 🚧 规划中 | 摄像头美颜 |
-| v1.0 | 📋 计划中 | 录制历史 · 安装包 |
+| --- | --- | --- |
+| v0.3 | 已发布 | 星空界面、画中画自由拖放、多显示器、点击高亮 |
+| v0.4 | 已发布 | 倒计时、定时停止、星空 / 白昼 / 暮色，跟随圆和点击高亮更跟手 |
+| v0.5 | 还没做 | 摄像头美颜 |
+| v1.0 | 还没做 | 录制历史、安装包 |
 
-## 🤝 参与贡献
+问题请开 [Issue](https://github.com/qiz7z/QSrcRecorder/issues)。改代码从 `main` 拉分支再提 Pull Request。
 
-发现问题请提 [Issue](https://github.com/qiz7z/QSrcRecorder/issues)；欢迎 Pull Request——从 `main` 拉分支，改完提回来即可。
-
-## 📄 许可证
-
-[MIT License](LICENSE) · Copyright (c) 2026 qiz7z
-
----
-
-<div align="center">
-
-如果 QSrcRecorder 帮到了你，欢迎点一颗 ⭐
-
-</div>
+[MIT License](LICENSE)
