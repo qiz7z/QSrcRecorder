@@ -13,6 +13,8 @@
 
 Windows 录屏工具。解压就能用，不用安装 .NET。
 
+[中文](README.md) · [English](README.en.md)
+
 <a href="https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4"><img alt="v0.4" src="https://img.shields.io/badge/version-v0.4-00d4ff?style=flat-square&labelColor=0d1117&color=00d4ff"></a>
 <a href="https://dotnet.microsoft.com/"><img alt=".NET 8" src="https://img.shields.io/badge/.NET-8-0d1117?style=flat-square&logo=dotnet&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
 <a href="https://github.com/qiz7z/QSrcRecorder/releases"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0d1117?style=flat-square&logo=windows&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
