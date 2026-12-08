@@ -15,7 +15,7 @@ Windows 录屏工具。解压就能用，不用安装 .NET。
 
 [中文](README.md) · [English](README.en.md)
 
-<a href="https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4"><img alt="v0.4" src="https://img.shields.io/badge/version-v0.4-00d4ff?style=flat-square&labelColor=0d1117&color=00d4ff"></a>
+<a href="https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4.1"><img alt="v0.4.1" src="https://img.shields.io/badge/version-v0.4.1-00d4ff?style=flat-square&labelColor=0d1117&color=00d4ff"></a>
 <a href="https://dotnet.microsoft.com/"><img alt=".NET 8" src="https://img.shields.io/badge/.NET-8-0d1117?style=flat-square&logo=dotnet&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
 <a href="https://github.com/qiz7z/QSrcRecorder/releases"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0d1117?style=flat-square&logo=windows&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-0d1117?style=flat-square&labelColor=161b22&color=0d1117"></a>
@@ -26,7 +26,7 @@ Windows 录屏工具。解压就能用，不用安装 .NET。
 
 64 位 Windows 10（1903 及以上）或 Windows 11，显卡支持 DirectX 11。
 
-从 [v0.4](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4) 下载 [`QSrcRecorder-v0.4.0-win-x64.zip`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4/QSrcRecorder-v0.4.0-win-x64.zip)（约 137 MB），解压后三个文件放在一起：
+从 [v0.4.1](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4.1) 下载 [`QSrcRecorder-v0.4.1-win-x64.zip`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4.1/QSrcRecorder-v0.4.1-win-x64.zip)，解压后三个文件放在一起：
 
 ```text
 QSrcRecorder.exe    主程序，运行时已经打在里面
@@ -36,7 +36,7 @@ ffprobe.exe         探测编码器，同样必须同目录
 
 双击 `QSrcRecorder.exe`。选全屏、区域或窗口，按 F9 或点「开始录制」。视频是 H.264 MP4，保存在你设的文件夹里。
 
-只要主程序的话，可以下 [`QSrcRecorder-v0.4.0.exe`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4/QSrcRecorder-v0.4.0.exe)（约 166 MB）。ffmpeg 和 ffprobe 仍要自己放到旁边，否则能开窗口，不能录。
+只要主程序的话，可以下 [`QSrcRecorder-v0.4.1.exe`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4.1/QSrcRecorder-v0.4.1.exe)。ffmpeg 和 ffprobe 仍要自己放到旁边，否则能开窗口，不能录。
 
 ## 能做什么
 
@@ -79,6 +79,7 @@ dotnet run --project src/ScreenRecorder
 | --- | --- | --- |
 | v0.3 | 已发布 | 星空界面、画中画自由拖放、多显示器、点击高亮 |
 | v0.4 | 已发布 | 倒计时、定时停止、星空 / 白昼 / 暮色，跟随圆和点击高亮更跟手 |
+| v0.4.1 | 已发布 | 稳定性、音画同步、摄像头预览、编码器探测和配置保存修复 |
 | v0.5 | 还没做 | 摄像头美颜 |
 | v1.0 | 还没做 | 录制历史、安装包 |
 

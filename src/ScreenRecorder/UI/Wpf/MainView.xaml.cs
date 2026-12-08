@@ -37,8 +37,12 @@ public partial class MainView : Window
     private RecordingOptions? _lastOptions;
     private bool _softwareRetryUsed;
     private bool _starting; // 防止启动过程中重复点击/热键
+    private bool _exitWhenDone; // 录制中点了退出：等这一段收好尾再真正退出
+    private int _webcamPreviewGeneration;
+    private bool _updatingEncoderChoices;
     private CancellationTokenSource? _countdownCts;
     private DispatcherTimer? _autoStopTimer;
+    private DispatcherTimer? _settingsSaveTimer;
     private int _autoStopMinutes;
     private Win32Native.WinWindowInfo? _window;
     private AppSettings _settings = new();
@@ -78,6 +82,15 @@ public partial class MainView : Window
         CboQuality.Items.Add("中");
         CboQuality.Items.Add("低");
         CboQuality.SelectedIndex = 1;
+        CboEncoder.Items.Add(EncoderNames.Display(EncoderKind.Auto));
+        CboEncoder.Items.Add("正在检测硬件编码器…");
+        CboEncoder.Items.Add(EncoderNames.Display(EncoderKind.SoftwareX264));
+        CboEncoder.SelectedIndex = 0;
+        CboEncoder.SelectionChanged += (_, _) =>
+        {
+            if (!_updatingEncoderChoices)
+                SaveSettings();
+        };
         AddDurationChoice(CboCountdown, "关", 0);
         AddDurationChoice(CboCountdown, "3 秒", 3);
         AddDurationChoice(CboCountdown, "5 秒", 5);
@@ -102,11 +115,27 @@ public partial class MainView : Window
             LoadSettings();
             _ = DetectEncoderAsync();
             _ = LoadWebcamDevicesAsync();
-            _clickEngine.Start();
             InitTray();
         };
-        Closing += (_, _) =>
+        Closing += (_, e) =>
         {
+            // 录制中（或还在保存上一段、或正在启动）关窗口：先停下、把文件收好再退出，别留下一段坏录像
+            if ((_session != null || _starting) && !_exitWhenDone)
+            {
+                e.Cancel = true;
+                if (_session != null)
+                {
+                    ExitApp();
+                }
+                else
+                {
+                    // 会话还在起：记下要退出，等它起完（或失败）再处理
+                    _exitWhenDone = true;
+                    _closing = true;
+                    _countdownCts?.Cancel();
+                }
+                return;
+            }
             _closing = true;
             _countdownCts?.Cancel();
             StopAutoStop();
@@ -210,21 +239,27 @@ public partial class MainView : Window
         UpdateTrayText("正在录制…");
     }
 
+    /// <summary>
+    /// 退出。录制中或还在保存时不硬来：先发停止请求，等 Completed 回来把文件收好，再真正关窗口。
+    /// </summary>
     private void ExitApp()
     {
-        _closing = true;
-        try
+        if (_exitWhenDone)
+            return;
+        if (_session != null)
         {
-            _session?.Stop();
+            _exitWhenDone = true;
+            _closing = true;
+            _countdownCts?.Cancel();
+            StopAutoStop();
+            _session.RequestStop();
+            UpdateTrayText("正在保存…");
+            // 悬浮条上会显示“保存中”，让用户知道在等什么
+            if (_bar is { IsDisposed: false } && !_trayVisible)
+                _bar.Show();
+            return;
         }
-        catch
-        {
-            // 停止失败也照常退出
-        }
-        _clickEngine.Stop();
-        _tray?.Dispose();
-        _tray = null;
-        Close();
+        Close(); // 真正的清理在 Closing 里做
     }
 
     private void Caption_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -287,11 +322,16 @@ public partial class MainView : Window
             detected = "未找到 ffmpeg";
         }
         int sel = CboEncoder.SelectedIndex;
-        CboEncoder.Items.Clear();
-        CboEncoder.Items.Add(EncoderNames.Display(EncoderKind.Auto));
-        CboEncoder.Items.Add(detected);
-        CboEncoder.Items.Add(EncoderNames.Display(EncoderKind.SoftwareX264));
-        CboEncoder.SelectedIndex = sel >= 0 ? sel : 0;
+        _updatingEncoderChoices = true;
+        try
+        {
+            CboEncoder.Items.Clear();
+            CboEncoder.Items.Add(EncoderNames.Display(EncoderKind.Auto));
+            CboEncoder.Items.Add(detected);
+            CboEncoder.Items.Add(EncoderNames.Display(EncoderKind.SoftwareX264));
+            CboEncoder.SelectedIndex = sel >= 0 ? sel : 0;
+        }
+        finally { _updatingEncoderChoices = false; }
     }
 
     // ── 录制流程 ───────────────────────────────────
@@ -309,7 +349,12 @@ public partial class MainView : Window
             return;
         if (_session is { IsRecording: true })
         {
-            _session.Stop();
+            // 只发请求就返回，收尾在后台做；界面不会在按停止的那一下卡住
+            if (!_session.IsFinalizing)
+            {
+                _session.RequestStop();
+                UpdateTrayText("正在保存…");
+            }
             return;
         }
         try
@@ -324,7 +369,7 @@ public partial class MainView : Window
 
     private void TogglePause()
     {
-        if (_session is not { IsRecording: true })
+        if (_session is not { IsRecording: true } || _session.IsFinalizing)
             return;
         if (_session.IsPaused)
             _session.Resume();
@@ -361,18 +406,28 @@ public partial class MainView : Window
         if (preset == null && !await RunCountdownAsync(SelectedDuration(CboCountdown)))
             return;
 
+        // Acquire the startup guard before any slow async work (notably opening a camera).
+        _starting = true;
+        WebcamCapture? sharedWebcam = null;
+        RecordingSession? session = null;
+        try
+        {
         bool clickHighlight = _settings.ClickHighlight;
         string clickColor = _settings.ClickHighlightColor;
         bool mouseHighlight = _settings.MouseHighlight;
         bool webcamEnabled = _settings.WebcamEnabled;
+        string webcamDeviceId = _settings.WebcamDeviceId;
         var clickEngine = clickHighlight ? _clickEngine : null;
+
+        SetStatus("正在启动录制…");
+        UpdateTrayText("正在启动录制…");
+        SaveSettings();
 
         // 参数已确定后再关上一轮预览：取消框选时不拆掉窗口，开录前释放摄像头并避免被捕获
         ClosePipOverlay();
 
         // 共享摄像头实例：session 和 overlay 共用同一个，避免双重占用
         // 摄像头初始化放后台线程，避免阻塞 UI 线程导致死锁
-        WebcamCapture? sharedWebcam = null;
         if (webcamEnabled)
         {
             try
@@ -380,7 +435,7 @@ public partial class MainView : Window
                 sharedWebcam = await Task.Run(() =>
                 {
                     var wc = new WebcamCapture();
-                    wc.Start(string.IsNullOrWhiteSpace(_settings.WebcamDeviceId) ? null : _settings.WebcamDeviceId);
+                    wc.Start(string.IsNullOrWhiteSpace(webcamDeviceId) ? null : webcamDeviceId);
                     return wc;
                 }).ConfigureAwait(true);
             }
@@ -392,17 +447,14 @@ public partial class MainView : Window
             }
         }
 
-        _starting = true;
-        SetStatus("正在启动录制…");
-        UpdateTrayText("正在启动录制…");
-        SaveSettings();
         // 先隐藏主窗，让用户立刻感到已响应；失败时再恢复
         if (!_trayVisible)
             Hide();
 
-        RecordingSession? session = null;
-        try
-        {
+        // 点击高亮只在录制期间轮询鼠标；平时不开着这个线程
+        if (clickHighlight)
+            _clickEngine.Start();
+
             string ffmpeg = FfmpegVideoEncoder.LocateFfmpeg();
             // D3D/WGC/等首帧/硬编探测/ffmpeg 拉起都较重；WGC 使用 CreateFreeThreaded，可在后台线程初始化
             session = await Task.Run(() =>
@@ -414,6 +466,14 @@ public partial class MainView : Window
 
             session.Completed += OnSessionCompleted;
             _session = session;
+
+            // 启动这段时间里用户点了退出：那就立刻停下，收好尾再退出
+            if (_exitWhenDone)
+            {
+                session.RequestStop();
+                UpdateTrayText("正在保存…");
+                return;
+            }
 
             // 托盘模式（窗口已隐藏）录制时不显示悬浮条——画面干净；
             // 正常模式录制时显示悬浮条，可点悬浮条"隐藏"按钮收进托盘
@@ -474,6 +534,7 @@ public partial class MainView : Window
         {
             try { session?.Dispose(); } catch { /* ignore */ }
             _session = null;
+            _clickEngine.Stop();
             _bar?.Close();
             _bar = null;
             _spot?.Close();
@@ -489,6 +550,8 @@ public partial class MainView : Window
                 MessageBoxButton.OK, MessageBoxImage.Error);
             SetStatus("就绪");
             UpdateTrayText("就绪");
+            if (_exitWhenDone)
+                Close(); // 等着退出的：报完错就走
         }
         finally
         {
@@ -582,11 +645,20 @@ public partial class MainView : Window
         Dispatcher.BeginInvoke(() =>
         {
             StopAutoStop();
+            _clickEngine.Stop();
             _bar?.Close();
             _bar = null;
             _spot?.Close();
             _spot = null;
             _session = null;
+
+            // 用户在录制中点了退出：文件已经收好，现在才真正退出
+            if (_exitWhenDone)
+            {
+                ClosePipOverlay();
+                Close();
+                return;
+            }
 
             // 双显卡笔记本上硬编可能间歇不可用：刚起步失败时自动改软编按原参数重录一次
             if (r.IsEarlyEncoderFailure && !_softwareRetryUsed && _lastOptions != null)
@@ -837,7 +909,7 @@ public partial class MainView : Window
         if (_loadingSettings) return;
         _settings.MicVolume = Math.Round(e.NewValue, 1);
         MicVolText.Text = $"音量 {_settings.MicVolume:N1}×";
-        SaveSettings();
+        ScheduleSettingsSave();
     }
 
     private void SldSysVolume_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -845,7 +917,7 @@ public partial class MainView : Window
         if (_loadingSettings) return;
         _settings.SysVolume = Math.Round(e.NewValue, 1);
         SysVolText.Text = $"音量 {_settings.SysVolume:N1}×";
-        SaveSettings();
+        ScheduleSettingsSave();
     }
 
     private void MicNoiseGate_Changed(object sender, RoutedEventArgs e)
@@ -983,7 +1055,29 @@ public partial class MainView : Window
     }
 
     // ── 辅助 ───────────────────────────────────────
-    private void SetStatus(string text) { }
+    private void SetStatus(string text)
+    {
+        MainStatusText.Text = text;
+        MainStatusText.ToolTip = text;
+    }
+
+    /// <summary>滑块拖动会连续触发事件；合并写盘，避免拖动时频繁序列化和替换配置文件。</summary>
+    private void ScheduleSettingsSave()
+    {
+        if (!IsLoaded || _loadingSettings)
+            return;
+        _settingsSaveTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _settingsSaveTimer.Stop();
+        _settingsSaveTimer.Tick -= SettingsSaveTimer_Tick;
+        _settingsSaveTimer.Tick += SettingsSaveTimer_Tick;
+        _settingsSaveTimer.Start();
+    }
+
+    private void SettingsSaveTimer_Tick(object? sender, EventArgs e)
+    {
+        _settingsSaveTimer?.Stop();
+        SaveSettings();
+    }
 
     private void RefreshScreens()
     {
@@ -1017,6 +1111,7 @@ public partial class MainView : Window
             CboScale.SelectedIndex = Math.Clamp(_settings.ScaleIndex, 0, 2);
         if (CboQuality.Items.Count > Math.Clamp(_settings.Quality, 0, 2))
             CboQuality.SelectedIndex = Math.Clamp(_settings.Quality, 0, 2);
+        CboEncoder.SelectedIndex = _settings.Encoder == (int)EncoderKind.SoftwareX264 ? 2 : 0;
         TxtFolder.Text = string.IsNullOrWhiteSpace(_settings.OutputFolder)
             ? OutputFile.DefaultFolder()
             : _settings.OutputFolder;
@@ -1066,6 +1161,7 @@ public partial class MainView : Window
 
     private async Task ShowAdjustablePreviewAsync()
     {
+        int generation = ++_webcamPreviewGeneration;
         if (_closing || _session is { IsRecording: true } || !_settings.WebcamEnabled)
             return;
         if (_pipOverlay != null)
@@ -1087,7 +1183,9 @@ public partial class MainView : Window
                 wc.Start(deviceId);
                 return wc;
             }).ConfigureAwait(true);
-            if (_closing || !_settings.WebcamEnabled || _session is { IsRecording: true })
+            if (generation != _webcamPreviewGeneration
+                || _closing || !_settings.WebcamEnabled || _session is { IsRecording: true }
+                || _pipOverlay != null)
             {
                 cam.Dispose();
                 return;
@@ -1108,6 +1206,8 @@ public partial class MainView : Window
         catch (Exception ex)
         {
             try { cam?.Dispose(); } catch { /* ignore */ }
+            if (generation != _webcamPreviewGeneration || _closing || !_settings.WebcamEnabled)
+                return;
             WebcamStatusText.Text = "预览打开失败：" + ex.Message;
             WebcamStatusText.Visibility = Visibility.Visible;
         }
@@ -1130,6 +1230,7 @@ public partial class MainView : Window
     {
         if (!ReferenceEquals(sender, _pipOverlay))
             return;
+        _webcamPreviewGeneration++;
         _pipOverlay = null;
         if (_session is { IsRecording: true })
             return;
@@ -1139,6 +1240,7 @@ public partial class MainView : Window
     /// <summary>关闭预览窗口并释放共享摄像头。录制进行中不要调用。</summary>
     private void ClosePipOverlay()
     {
+        _webcamPreviewGeneration++;
         var overlay = _pipOverlay;
         _pipOverlay = null;
         if (overlay != null)
@@ -1223,6 +1325,9 @@ public partial class MainView : Window
         _settings.Mode = ModeWindow.IsChecked == true ? "Window"
             : ModeRegion.IsChecked == true ? "Region" : "FullScreen";
         _settings.ScreenIndex = CboScreen.SelectedIndex;
+        _settings.Encoder = CboEncoder.SelectedIndex == 2
+            ? (int)EncoderKind.SoftwareX264
+            : (int)EncoderKind.Auto;
         _settings.Fps = int.Parse((string)(CboFps.SelectedItem ?? "30"));
         _settings.ScaleIndex = CboScale.SelectedIndex;
         _settings.Quality = CboQuality.SelectedIndex;
@@ -1357,7 +1462,8 @@ public partial class MainView : Window
             if (session.RecordedDuration >= limit)
             {
                 StopAutoStop();
-                session.Stop();
+                session.RequestStop();
+                UpdateTrayText("正在保存…");
             }
         };
         _autoStopTimer.Start();

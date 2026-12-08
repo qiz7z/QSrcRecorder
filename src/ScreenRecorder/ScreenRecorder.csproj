@@ -12,9 +12,9 @@
     <RootNamespace>ScreenRecorder</RootNamespace>
     <Product>QSrcRecorder</Product>
     <AssemblyTitle>QSrcRecorder</AssemblyTitle>
-    <Version>0.4.0</Version>
-    <FileVersion>0.4.0</FileVersion>
-    <InformationalVersion>0.4.0</InformationalVersion>
+    <Version>0.4.1</Version>
+    <FileVersion>0.4.1</FileVersion>
+    <InformationalVersion>0.4.1</InformationalVersion>
     <ApplicationIcon>Assets\QSrcRecorder.ico</ApplicationIcon>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

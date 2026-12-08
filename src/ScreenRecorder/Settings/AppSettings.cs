@@ -77,7 +77,7 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+                return Normalize(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings());
 
             // 软件曾用名 ScreenRecorder：迁移旧配置，保留用户已有的选择
             string legacy = Path.Combine(LegacyFolderPath, "settings.json");
@@ -86,6 +86,7 @@ public sealed class AppSettings
                 var old = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(legacy));
                 if (old != null)
                 {
+                    old = Normalize(old);
                     old.Save();
                     return old;
                 }
@@ -98,12 +99,51 @@ public sealed class AppSettings
         return new AppSettings();
     }
 
+    private static AppSettings Normalize(AppSettings s)
+    {
+        s.ScreenIndex = Math.Max(0, s.ScreenIndex);
+        s.Fps = s.Fps is 24 or 30 or 60 ? s.Fps : 30;
+        s.ScaleIndex = Math.Clamp(s.ScaleIndex, 0, 2);
+        s.Quality = Math.Clamp(s.Quality, 0, 2);
+        s.Encoder = s.Encoder == 1 ? 1 : 0;
+        s.CountdownSeconds = s.CountdownSeconds is 0 or 3 or 5 or 10 ? s.CountdownSeconds : 0;
+        s.AutoStopMinutes = s.AutoStopMinutes is 0 or 1 or 5 or 10 or 30 or 60 ? s.AutoStopMinutes : 0;
+        s.Theme = s.Theme is "starry" or "daylight" or "dusk" ? s.Theme : "starry";
+        s.MicVolume = ClampFinite(s.MicVolume, 1.0, 0.1, 5.0);
+        s.SysVolume = ClampFinite(s.SysVolume, 1.0, 0.1, 5.0);
+        s.SysBass = Math.Clamp(s.SysBass, -5, 5);
+        s.SysTreble = Math.Clamp(s.SysTreble, -5, 5);
+        s.WebcamSizeIndex = Math.Clamp(s.WebcamSizeIndex, 0, 2);
+        s.WebcamPosX = ClampFinite(s.WebcamPosX, 0.75, 0, 1);
+        s.WebcamPosY = ClampFinite(s.WebcamPosY, 0.75, 0, 1);
+        s.WebcamSizeW = ClampFinite(s.WebcamSizeW, 0.22, 0.05, 1);
+        s.WebcamSizeH = ClampFinite(s.WebcamSizeH, 0.16, 0.05, 1);
+        if (string.IsNullOrWhiteSpace(s.ClickHighlightColor))
+            s.ClickHighlightColor = "#DC2626";
+        return s;
+    }
+
+    private static double ClampFinite(double value, double fallback, double min, double max)
+        => double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
+
     public void Save()
     {
         try
         {
             Directory.CreateDirectory(FolderPath);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            string temp = Path.Combine(FolderPath, $"settings.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(temp, JsonSerializer.Serialize(Normalize(this), new JsonSerializerOptions { WriteIndented = true }));
+            try
+            {
+                if (File.Exists(FilePath))
+                    File.Replace(temp, FilePath, null);
+                else
+                    File.Move(temp, FilePath);
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
         }
         catch
         {

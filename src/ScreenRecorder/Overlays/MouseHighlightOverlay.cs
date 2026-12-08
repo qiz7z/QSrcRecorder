@@ -29,6 +29,8 @@ public sealed class MouseHighlightOverlay : IDisposable
     private Thread? _thread;
     private volatile bool _stop;
     private byte _r = 0xDC, _g = 0x26, _b = 0x26;
+    private IntPtr _dpiMonitor;   // 上次查过 DPI 的显示器：跨屏才重新查
+    private int _dpiRadius;
 
     public void SetColor(string hex)
     {
@@ -45,6 +47,7 @@ public sealed class MouseHighlightOverlay : IDisposable
             if (_thread != null)
                 return;
             _stop = false;
+            _dpiMonitor = IntPtr.Zero;
             _thread = new Thread(WindowThread)
             {
                 IsBackground = true,
@@ -73,10 +76,14 @@ public sealed class MouseHighlightOverlay : IDisposable
     private void WindowThread()
     {
         EnsureClass();
-        int radius = RadiusForCursor();
-        int side = radius * 2;
+        using var timer = new HighResolutionTimer();
         if (!Win32Native.GetCursorPos(out var start))
             start = new Win32Native.POINT();
+        _dpiMonitor = Win32Native.MonitorFromPoint(start, Win32Native.MONITOR_DEFAULTTONEAREST);
+        _dpiRadius = RadiusForMonitor(_dpiMonitor);
+
+        int radius = _dpiRadius;
+        int side = radius * 2;
 
         IntPtr hwnd = Win32Native.CreateWindowEx(
             WsExLayered | WsExTransparent | WsExTopmost | WsExToolWindow | WsExNoActivate,
@@ -92,7 +99,6 @@ public sealed class MouseHighlightOverlay : IDisposable
             _ = Win32Native.ShowWindow(hwnd, SwShowNoActivate);
 
             int lastX = int.MinValue, lastY = int.MinValue;
-            int lastMonitorDpi = radius;
             while (!_stop)
             {
                 while (Win32Native.PeekMessage(out var msg, IntPtr.Zero, 0, 0, PmRemove))
@@ -103,15 +109,20 @@ public sealed class MouseHighlightOverlay : IDisposable
 
                 if (!Win32Native.GetCursorPos(out var pt))
                 {
-                    Thread.Sleep(8);
+                    timer.WaitMs(8);
                     continue;
                 }
 
-                int dpiRadius = RadiusForCursor();
-                if (dpiRadius != lastMonitorDpi)
+                // 跟着鼠标换显示器时缩放会变：只在换屏时重新查一次 DPI
+                IntPtr monitor = Win32Native.MonitorFromPoint(pt, Win32Native.MONITOR_DEFAULTTONEAREST);
+                if (monitor != _dpiMonitor)
                 {
-                    lastMonitorDpi = dpiRadius;
-                    radius = dpiRadius;
+                    _dpiMonitor = monitor;
+                    _dpiRadius = RadiusForMonitor(monitor);
+                }
+                if (_dpiRadius != radius)
+                {
+                    radius = _dpiRadius;
                     side = radius * 2;
                     Paint(hwnd, radius);
                     _ = Win32Native.SetWindowPos(
@@ -129,7 +140,8 @@ public sealed class MouseHighlightOverlay : IDisposable
                         Win32Native.SWP_NOSIZE | Win32Native.SWP_NOACTIVATE | Win32Native.SWP_NOZORDER);
                 }
 
-                Thread.Sleep(4);
+                // 高精度等 4ms：圆跟得紧。普通 Sleep 会被系统定时精度（约 15.6ms）拖慢
+                timer.WaitMs(4);
             }
         }
         finally
@@ -138,17 +150,13 @@ public sealed class MouseHighlightOverlay : IDisposable
         }
     }
 
-    private int RadiusForCursor()
+    private static int RadiusForMonitor(IntPtr monitor)
     {
         uint dpi = 96;
-        if (Win32Native.GetCursorPos(out var pt))
-        {
-            IntPtr monitor = Win32Native.MonitorFromPoint(pt, Win32Native.MONITOR_DEFAULTTONEAREST);
-            if (monitor != IntPtr.Zero
-                && Win32Native.GetDpiForMonitor(monitor, Win32Native.MDT_EFFECTIVE_DPI, out uint x, out _) == 0
-                && x >= 96)
-                dpi = x;
-        }
+        if (monitor != IntPtr.Zero
+            && Win32Native.GetDpiForMonitor(monitor, Win32Native.MDT_EFFECTIVE_DPI, out uint x, out _) == 0
+            && x >= 96)
+            dpi = x;
         return Math.Max(8, (int)Math.Round(30.0 * dpi / 96.0));
     }
 

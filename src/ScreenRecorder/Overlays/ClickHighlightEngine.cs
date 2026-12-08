@@ -25,53 +25,57 @@ public sealed class ClickHighlightEngine : IDisposable
     private readonly ConcurrentQueue<(int X, int Y, long TimeMs)> _clicks = new();
     private readonly List<(int X, int Y, long TimeMs)> _active = new(); // 采集线程独占
     private readonly object _lifeLock = new();
-    private Thread? _thread;
-    private volatile bool _stop;
+    private PollRun? _run;
 
-    /// <summary>开始轮询左键。不进入系统鼠标钩子链。</summary>
+    /// <summary>一轮轮询的停止开关。每轮各用一个，Stop 之后紧接着 Start 也不会互相打架。</summary>
+    private sealed class PollRun
+    {
+        public volatile bool Stop;
+    }
+
+    /// <summary>开始轮询左键。不进入系统鼠标钩子链。没在录制的期间不要开着它，白白每几毫秒醒一次。</summary>
     public void Start()
     {
         lock (_lifeLock)
         {
-            if (_thread != null)
+            if (_run != null)
                 return;
-            _stop = false;
-            _thread = new Thread(PollThread)
+            var run = new PollRun();
+            _run = run;
+            new Thread(() => PollThread(run))
             {
                 IsBackground = true,
                 Name = "click-highlight",
                 Priority = ThreadPriority.AboveNormal,
-            };
-            _thread.Start();
+            }.Start();
         }
     }
 
-    /// <summary>停止轮询。</summary>
+    /// <summary>停止轮询。立刻返回；轮询线程最多再转一圈（几毫秒）就自己退出。</summary>
     public void Stop()
     {
+        PollRun? run;
         lock (_lifeLock)
         {
-            if (_thread == null)
-                return;
-            _stop = true;
-            var handle = _thread;
-            _thread = null;
-            if (handle.IsAlive)
-                handle.Join(1500);
+            run = _run;
+            _run = null;
         }
+        if (run != null)
+            run.Stop = true;
     }
 
-    private void PollThread()
+    private void PollThread(PollRun run)
     {
         // 录制开始时左键如果已经按着，不算一次新点击
         bool wasDown = (Win32Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
-        while (!_stop)
+        using var timer = new HighResolutionTimer();
+        while (!run.Stop)
         {
             bool down = (Win32Native.GetAsyncKeyState(0x01) & 0x8000) != 0;
             if (down && !wasDown && Win32Native.GetCursorPos(out var pt))
                 _clicks.Enqueue((pt.X, pt.Y, Environment.TickCount64));
             wasDown = down;
-            Thread.Sleep(4);
+            timer.WaitMs(4);
         }
     }
 

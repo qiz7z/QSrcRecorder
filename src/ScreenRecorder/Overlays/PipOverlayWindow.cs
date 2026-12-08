@@ -25,6 +25,8 @@ public sealed class PipOverlayWindow : Window
     private ResizeEdge _resizeEdge;
     private System.Windows.Point _dragStart;
     private double _winStartLeft, _winStartTop, _winStartW, _winStartH;
+    private long _lastDrawnFrame = -1; // 上次画到窗口上的摄像头帧序号
+    private byte[] _frameBuffer = Array.Empty<byte>();
 
     public bool IsActive => IsVisible;
 
@@ -113,6 +115,7 @@ public sealed class PipOverlayWindow : Window
         Visibility = Visibility.Visible;
         if (!IsVisible)
             Show();
+        _lastDrawnFrame = -1; // 马上把当前这一帧画出来，不用等下一帧
         _timer.Start();
         RefreshPreview();
     }
@@ -139,10 +142,16 @@ public sealed class PipOverlayWindow : Window
 
     private void RefreshPreview()
     {
-        if (!_capture.TryCopyLatestFrame(out var frame, out int w, out int h))
+        // 摄像头没出新帧就不重画：白拷一遍像素、白让界面重排一次
+        long frameId = _capture.FrameCount;
+        if (frameId == _lastDrawnFrame)
             return;
+        if (!_capture.CopyLatestFrameTo(ref _frameBuffer, out int w, out int h))
+            return;
+        byte[] frame = _frameBuffer;
         if (w < 1 || h < 1 || frame == null || frame.Length < w * h * 4)
             return;
+        _lastDrawnFrame = frameId;
 
         WriteableBitmap wb = _previewImage.Source as WriteableBitmap;
         if (wb == null || wb.PixelWidth != w || wb.PixelHeight != h)
@@ -251,8 +260,9 @@ public sealed class PipOverlayWindow : Window
 
     private void OnMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (!IsMouseCaptured) return;
-        EndInteraction(commit: true);
+        // 鼠标捕获期间允许拖到窗口外；MouseUp 会在捕获窗口上提交最终位置。
+        if (!IsMouseCaptured)
+            SetCursor(System.Windows.Input.Cursors.Hand);
     }
 
     private void EndInteraction(bool commit)

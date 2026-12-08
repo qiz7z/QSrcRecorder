@@ -8,9 +8,16 @@ namespace ScreenRecorder.Encoding;
 /// </summary>
 public static class HardwareEncoderDetector
 {
+    private static readonly object CacheLock = new();
     private static EncoderKind? _cached;
 
     public static EncoderKind Detect(string ffmpegPath)
+    {
+        lock (CacheLock)
+            return DetectLocked(ffmpegPath);
+    }
+
+    private static EncoderKind DetectLocked(string ffmpegPath)
     {
         if (_cached.HasValue)
             return _cached.Value;
@@ -32,7 +39,6 @@ public static class HardwareEncoderDetector
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardError = true,
-                    RedirectStandardOutput = true,
                 };
                 foreach (string arg in new[]
                 {
@@ -47,11 +53,21 @@ public static class HardwareEncoderDetector
                 using var p = Process.Start(psi);
                 if (p == null)
                     continue;
-                p.WaitForExit(15000);
-                if (p.HasExited && p.ExitCode == 0)
+
+                // Drain stderr asynchronously so a failed probe cannot block on a full pipe.
+                p.ErrorDataReceived += static (_, _) => { };
+                p.BeginErrorReadLine();
+
+                if (!p.WaitForExit(15000))
                 {
-                    _cached = kind;
-                    return kind;
+                    try { p.Kill(true); } catch { }
+                    try { _ = p.WaitForExit(3000); } catch { }
+                    continue;
+                }
+                p.WaitForExit(); // finish draining redirected stderr
+                if (p.ExitCode == 0)
+                {
+                    return CacheResult(kind);
                 }
             }
             catch
@@ -60,15 +76,31 @@ public static class HardwareEncoderDetector
             }
         }
 
-        _cached = EncoderKind.SoftwareX264;
-        return EncoderKind.SoftwareX264;
+        return CacheResult(EncoderKind.SoftwareX264);
     }
 
-    public static void ResetCache() => _cached = null;
+    private static EncoderKind CacheResult(EncoderKind detected)
+    {
+        lock (CacheLock)
+        {
+            _cached ??= detected;
+            return _cached.Value;
+        }
+    }
+
+    public static void ResetCache()
+    {
+        lock (CacheLock)
+            _cached = null;
+    }
 
     /// <summary>
     /// 运行期发现硬件编码器实际不可用（探测通过但真录失败，双显卡机器常见）后调用：
     /// 本次进程内 Auto 一律解析为软件编码，避免每次录制都先失败一次。
     /// </summary>
-    public static void DemoteToSoftware() => _cached = EncoderKind.SoftwareX264;
+    public static void DemoteToSoftware()
+    {
+        lock (CacheLock)
+            _cached = EncoderKind.SoftwareX264;
+    }
 }

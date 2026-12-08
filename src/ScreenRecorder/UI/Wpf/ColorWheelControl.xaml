@@ -31,11 +31,7 @@
             <Border x:Name="BrightnessGradient" Width="8" CornerRadius="4" HorizontalAlignment="Center"/>
             <Ellipse x:Name="BrightnessThumb" Width="14" Height="14"
                      HorizontalAlignment="Center" VerticalAlignment="Top"
-                     Stroke="White" StrokeThickness="2" IsHitTestVisible="False">
-                <Ellipse.Effect>
-                    <DropShadowEffect BlurRadius="3" ShadowDepth="0" Opacity="0.4" Color="#000000"/>
-                </Ellipse.Effect>
-            </Ellipse>
+                     Stroke="White" StrokeThickness="2" IsHitTestVisible="False"/>
         </Grid>
 
         <StackPanel Grid.Column="3" Margin="8,10,0,0" VerticalAlignment="Center">

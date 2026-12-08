@@ -2,12 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
-using System.Linq;
-using System.Threading;
 using ScreenRecorder.Audio;
 using ScreenRecorder.Capture;
 using ScreenRecorder.Encoding;
+using ScreenRecorder.Interop;
 
 namespace ScreenRecorder;
 
@@ -125,25 +125,28 @@ public static class OutputFile
     public static string BuildPath(string folder)
     {
         Directory.CreateDirectory(folder);
-        return Path.Combine(folder, $"屏幕录制_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.mp4");
+        return Path.Combine(folder,
+            $"屏幕录制_{DateTime.Now:yyyy-MM-dd_HH-mm-ss-fff}_{Guid.NewGuid():N}.mp4");
     }
 }
 
 /// <summary>
 /// 独立写线程 + 有界缓冲池：把“采集节奏”与“管道写入速度”解耦。
-/// 编码端跟不上时丢弃最旧的帧（画面跳过但不卡顿）。
+/// 队列满了让采集线程等一等（背压），而不是丢帧：丢掉的帧会让画面的时间轴比声音短，
+/// 越录越不同步。ffmpeg 刚启动、还没开始读输入的那一小段时间也靠它自然过渡。
 /// </summary>
 internal sealed class FrameWriterQueue : IDisposable
 {
     private const int MaxQueued = 3;
     private const int MaxPooled = 8;
 
-    private readonly FfmpegVideoEncoder _encoder;
+    private readonly Action<byte[], int, int> _write;
     private readonly Queue<(byte[] Buf, int Len)> _queue = new();
     private readonly List<byte[]> _pool = new();
     private readonly object _gate = new();
     private readonly Thread _thread;
     private bool _completed;
+    private bool _aborted; // 会话要收场了：别再等队列腾位置
     private bool _disposed;
 
     public long DroppedFrames { get; private set; }
@@ -152,42 +155,61 @@ internal sealed class FrameWriterQueue : IDisposable
     /// <summary>写线程遇到的致命错误（编码器退出等）。设置后采集循环应尽快停止。</summary>
     public volatile string? WriteError;
 
-    public FrameWriterQueue(FfmpegVideoEncoder encoder)
+    /// <param name="write">把一块缓冲写出去（通常是 ffmpeg 管道）。抛异常视为致命错误。</param>
+    public FrameWriterQueue(Action<byte[], int, int> write)
     {
-        _encoder = encoder;
+        _write = write;
         _thread = new Thread(Consume) { IsBackground = true, Name = "sr-frame-writer" };
     }
 
     public void Start() => _thread.Start();
 
-    /// <summary>整帧入队（复制到池化缓冲）。队列满时丢弃最旧帧。</summary>
-    public void EnqueueFull(byte[] frame)
+    /// <summary>整帧入队（复制到池化缓冲）。队列满时等写线程腾出位置。
+    /// 返回 false 表示写线程已出错或会话正在收场，这一帧没有被排进去。</summary>
+    public bool EnqueueFull(byte[] frame)
     {
         byte[] buf = Rent(frame.Length);
         Buffer.BlockCopy(frame, 0, buf, 0, frame.Length);
-        CommitFrame(buf);
+        if (Enqueue(buf, frame.Length))
+            return true;
+        Return(buf);
+        return false;
     }
 
     /// <summary>借出一块和输出帧一样大的缓冲，调用方填完后用 <see cref="CommitFrame"/> 入队。</summary>
     public byte[] RentFrame(int length) => Rent(length);
 
-    /// <summary>把已填好的缓冲入队。队列已关闭时归还缓冲。</summary>
-    public void CommitFrame(byte[] buf)
+    /// <summary>把已填好的缓冲入队。队列已关闭时归还缓冲，返回 false。</summary>
+    public bool CommitFrame(byte[] buf)
     {
-        if (!Enqueue(buf, buf.Length))
-            Return(buf);
+        if (Enqueue(buf, buf.Length))
+            return true;
+        Return(buf);
+        return false;
     }
 
-    /// <summary>裁剪帧入队：把区域内的行复制到池化缓冲后排队。</summary>
-    public void EnqueueCropped(byte[] frame, int cropX, int cropY, int cropW, int cropH, int fullWidth)
+    /// <summary>裁剪帧入队：把区域内的行复制到池化缓冲后排队。返回 false 表示没有排进去。</summary>
+    public bool EnqueueCropped(byte[] frame, int cropX, int cropY, int cropW, int cropH, int fullWidth)
     {
         int rowBytes = cropW * 4;
         byte[] buf = Rent(rowBytes * cropH);
         int srcPitch = fullWidth * 4;
         for (int y = 0; y < cropH; y++)
             Buffer.BlockCopy(frame, (cropY + y) * srcPitch + cropX * 4, buf, y * rowBytes, rowBytes);
-        if (!Enqueue(buf, buf.Length))
-            Return(buf);
+        if (Enqueue(buf, buf.Length))
+            return true;
+        Return(buf);
+        return false;
+    }
+
+    /// <summary>会话要收场：唤醒正等着队列腾位置的采集线程。</summary>
+    public void Abort()
+    {
+        lock (_gate)
+        {
+            _aborted = true;
+            Monitor.PulseAll(_gate);
+        }
     }
 
     private byte[] Rent(int length)
@@ -220,14 +242,10 @@ internal sealed class FrameWriterQueue : IDisposable
     {
         lock (_gate)
         {
-            if (_completed)
+            while (_queue.Count >= MaxQueued && !_completed && !_aborted)
+                Monitor.Wait(_gate, 250);
+            if (_completed || _aborted)
                 return false;
-            while (_queue.Count >= MaxQueued)
-            {
-                var (old, _) = _queue.Dequeue();
-                Return(old);
-                DroppedFrames++;
-            }
             _queue.Enqueue((buf, len));
             Monitor.Pulse(_gate);
             return true;
@@ -247,11 +265,12 @@ internal sealed class FrameWriterQueue : IDisposable
                 if (_queue.Count == 0 && _completed)
                     return;
                 (buf, len) = _queue.Dequeue();
+                Monitor.Pulse(_gate); // 腾出了位置，通知可能在等的采集线程
             }
             try
             {
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                _encoder.Write(buf, 0, len);
+                _write(buf, 0, len);
                 WriteMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0
                     / System.Diagnostics.Stopwatch.Frequency;
             }
@@ -301,9 +320,17 @@ internal sealed class FrameWriterQueue : IDisposable
 /// <summary>
 /// 一次录制会话：启动 WGC 采集与 ffmpeg 编码，在独立线程以恒定帧率推帧。
 /// 暂停 = 停止推帧（暂停的时间不会出现在成片中）。
+/// 停止：界面线程只调 <see cref="RequestStop"/>，等编码、合成音频这些收尾都在采集线程上做，
+/// 做完触发 <see cref="Completed"/>。
 /// </summary>
 public sealed class RecordingSession : IDisposable
 {
+    /// <summary>起步阶段入队被卡超过这么久（毫秒），就认定 ffmpeg 还没开始读输入。</summary>
+    private const double StartupBlockMs = 8;
+
+    /// <summary>起步阶段的最长时间（毫秒）：过了这个点再被卡，按“编码跟不上”处理。</summary>
+    private const int StartupWindowMs = 2000;
+
     private readonly RecordingOptions _opts;
     private readonly string _ffmpegPath;
     private readonly Overlays.ClickHighlightEngine? _clickEngine;
@@ -315,6 +342,7 @@ public sealed class RecordingSession : IDisposable
     private FrameWriterQueue? _writer;
     private Thread? _loop;
     private volatile bool _stop;
+    private volatile bool _finalizing;
     private volatile bool _paused;
     private long _framesWritten;
     private int _fullWidth;
@@ -325,28 +353,36 @@ public sealed class RecordingSession : IDisposable
     private string? _stopReason;
     private string? _error;
     private double _captureMs;
-    private double _writeMs;
     private EncoderKind _encoderUsed;
     private AudioCapture? _audioCapture;
     private string? _audioWavePath;
+    private long _audioStart;         // 麦克风开始采集的时刻（Stopwatch）
     private SystemAudioCapture? _systemAudioCapture;
     private string? _systemAudioWavePath;
+    private long _systemAudioStart;   // 系统声音开始采集的时刻（Stopwatch）
     private string? _tempMuxPath;
     private string? _audioMuxWarning;
+    private string? _audioDeviceWarning;
     private string? _webcamWarning;
     private WebcamCapture? _webcam;
+    private byte[] _webcamFrameBuffer = Array.Empty<byte>();
     private bool _ownsWebcam; // 仅内部创建的摄像头才需要 dispose
     private Rectangle _monitorRect;
     private readonly bool _mouseHighlight;
     private readonly int _cursorRadiusPx;
     private readonly byte _clickB, _clickG, _clickR;
+    private long _videoZero;         // 画面时间轴 0 点对应的实时时刻（Stopwatch），音画对齐的基准
 
     public event Action<RecordingResult>? Completed;
 
     public bool IsRecording { get; private set; }
+    /// <summary>已请求停止，正在等编码、合成音频；此时画面已经不再采集。</summary>
+    public bool IsFinalizing => _finalizing;
     public bool IsPaused => _paused;
     public string OutputPath => _outputPath;
     public TimeSpan RecordedDuration => TimeSpan.FromSeconds(_framesWritten / (double)_opts.Fps);
+    /// <summary>诊断：画面时间轴 0 点的 Stopwatch 时间戳。</summary>
+    public long VideoZeroTimestamp => _videoZero;
 
     public RecordingSession(RecordingOptions opts, string ffmpegPath,
         Overlays.ClickHighlightEngine? clickEngine = null,
@@ -384,7 +420,7 @@ public sealed class RecordingSession : IDisposable
         try
         {
             _capture = new WgcCapture(_d3d);
-            _capture.SourceClosed += Stop;
+            _capture.SourceClosed += RequestStop;
 
             var size = _opts.Mode == RecordMode.Window
                 ? _capture.StartForWindow(_opts.WindowHandle, _opts.Scale)
@@ -452,54 +488,65 @@ public sealed class RecordingSession : IDisposable
                 outW,
                 outH);
 
-            try
+            // ffmpeg 拉起后不干等它初始化：先去起音频设备，这一两百毫秒正好重叠
+            _encoder = CreateEncoderWithFallback(settings);
+            StartAudio();
+            if (_encoder.HasExited && _encoderUsed != EncoderKind.SoftwareX264)
             {
-                _encoder = CreateEncoder(settings);
-            }
-            catch (Exception) when (kind != EncoderKind.SoftwareX264)
-            {
-                // 硬件编码器不可用（驱动/权限等），自动回退软件编码
-                _encoder?.Dispose();
-                settings = settings with { Encoder = EncoderKind.SoftwareX264 };
+                // 起音频的这段时间里 ffmpeg 也可能初始化失败：再接一次，仍然无缝换成软件编码
+                _encoder.Dispose();
                 _encoderUsed = EncoderKind.SoftwareX264;
-                _encoder = CreateEncoder(settings);
+                _encoder = CreateEncoder(settings with { Encoder = EncoderKind.SoftwareX264 });
             }
-            _writer = new FrameWriterQueue(_encoder);
+
+            _writer = new FrameWriterQueue(_encoder.Write);
             _writer.Start();
 
             IsRecording = true;
             _loop = new Thread(Loop) { IsBackground = true, Name = "sr-capture-loop" };
             _loop.Start();
-
-            if (_opts.RecordAudio || _opts.RecordSystemAudio)
-            {
-                var tempFolder = Path.Combine(Path.GetTempPath(), "QSrcRecorder");
-                Directory.CreateDirectory(tempFolder);
-                if (_opts.RecordAudio)
-                {
-                    _audioCapture = new AudioCapture(tempFolder);
-                    _audioWavePath = _audioCapture.WavePath;
-                    try { _audioCapture.Start(); }
-                    catch (Exception ex) { _error = "音频设备不可用，继续纯视频录制：" + ex.Message; }
-                }
-                if (_opts.RecordSystemAudio)
-                {
-                    _systemAudioCapture = new SystemAudioCapture(tempFolder);
-                    _systemAudioWavePath = _systemAudioCapture.WavePath;
-                    try { _systemAudioCapture.Start(); }
-                    catch (Exception ex) { _error = "系统声音设备不可用，继续纯视频录制：" + ex.Message; }
-                }
-            }
         }
         catch
         {
             // 共享摄像头由调用方持有（预览窗口还要用，失败时也由调用方释放）
             ReleaseOwnedWebcam();
+            StopAudio();
+            _writer?.Dispose();
+            _writer = null;
             _capture?.Dispose();
             _capture = null;
+            _encoder?.Dispose();
+            _encoder = null;
             _d3d.Dispose();
             _d3d = null!;
             throw;
+        }
+    }
+
+    /// <summary>
+    /// 起编码器。硬件编码器起不来（进程拉不起、或启动即退出）时自动回退软件编码，
+    /// 对调用方完全透明。
+    /// </summary>
+    private FfmpegVideoEncoder CreateEncoderWithFallback(EncoderSettings settings)
+    {
+        try
+        {
+            var encoder = CreateEncoder(settings);
+            try
+            {
+                encoder.ThrowIfExitedEarly();
+            }
+            catch
+            {
+                encoder.Dispose();
+                throw;
+            }
+            return encoder;
+        }
+        catch (Exception) when (settings.Encoder != EncoderKind.SoftwareX264)
+        {
+            _encoderUsed = EncoderKind.SoftwareX264;
+            return CreateEncoder(settings with { Encoder = EncoderKind.SoftwareX264 });
         }
     }
 
@@ -513,17 +560,72 @@ public sealed class RecordingSession : IDisposable
         return encoder;
     }
 
+    private void StartAudio()
+    {
+        if (!_opts.RecordAudio && !_opts.RecordSystemAudio)
+            return;
+        var tempFolder = Path.Combine(Path.GetTempPath(), "QSrcRecorder");
+        Directory.CreateDirectory(tempFolder);
+        if (_opts.RecordAudio)
+        {
+            _audioCapture = new AudioCapture(tempFolder);
+            _audioWavePath = _audioCapture.WavePath;
+            try
+            {
+                _audioCapture.Start();
+                _audioStart = _audioCapture.StartTimestamp;
+            }
+            catch (Exception ex) { AddAudioWarning("麦克风设备不可用，已继续纯视频录制：" + ex.Message); }
+        }
+        if (_opts.RecordSystemAudio)
+        {
+            _systemAudioCapture = new SystemAudioCapture(tempFolder);
+            _systemAudioWavePath = _systemAudioCapture.WavePath;
+            try
+            {
+                _systemAudioCapture.Start();
+                _systemAudioStart = _systemAudioCapture.StartTimestamp;
+            }
+            catch (Exception ex) { AddAudioWarning("系统声音设备不可用，已继续纯视频录制：" + ex.Message); }
+        }
+    }
+
+    // 音频设备打不开不该让整段录像算失败（那样成片会被当成残留文件删掉），只记成警告
+    private void AddAudioWarning(string warning)
+        => _audioDeviceWarning = _audioDeviceWarning == null ? warning : _audioDeviceWarning + "\n" + warning;
+
+    private static string? JoinWarnings(string? a, string? b)
+    {
+        if (string.IsNullOrEmpty(a)) return b;
+        if (string.IsNullOrEmpty(b)) return a;
+        return a + "\n" + b;
+    }
+
+    private void StopAudio()
+    {
+        _audioCapture?.Stop(); _audioCapture?.Dispose(); _audioCapture = null;
+        _systemAudioCapture?.Stop(); _systemAudioCapture?.Dispose(); _systemAudioCapture = null;
+    }
+
     private void Loop()
     {
         var capture = _capture!;
         var srcBuffer = capture.FrameBuffer;
-        long interval = Stopwatch.Frequency / _opts.Fps;
+        long frequency = Stopwatch.Frequency;
+        long interval = frequency / _opts.Fps;
         long next = Stopwatch.GetTimestamp();
         int outW = _cropped ? _crop.Width : _fullWidth;
         int outH = _cropped ? _crop.Height : _fullHeight;
         bool drawCursor = _mouseHighlight && _opts.Mode == RecordMode.Window;
+        bool alwaysCompose = _cropped || _webcam != null || drawCursor;
         var pipCorner = PipCompositor.ParseCorner(_opts.WebcamCorner);
         IntPtr hwnd = _opts.WindowHandle;
+
+        // 画面时间轴的 0 点 = 第一帧的采集时刻；音频合成时按它对齐
+        _videoZero = next;
+        bool starting = true;
+        long startingUntil = next + StartupWindowMs * frequency / 1000;
+        using var timer = new HighResolutionTimer();
 
         try
         {
@@ -531,7 +633,7 @@ public sealed class RecordingSession : IDisposable
             {
                 if (_paused)
                 {
-                    Thread.Sleep(30);
+                    timer.WaitMs(30);
                     next = Stopwatch.GetTimestamp();
                     continue;
                 }
@@ -544,12 +646,15 @@ public sealed class RecordingSession : IDisposable
 
                 long t0 = Stopwatch.GetTimestamp();
                 capture.TryReadFrame(); // 无新帧则复用上一帧内容
-                _captureMs += (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+                _captureMs += (Stopwatch.GetTimestamp() - t0) * 1000.0 / frequency;
 
                 long nowMs = Environment.TickCount64;
                 bool clicks = _clickEngine != null && _clickEngine.HasActivity(nowMs);
                 // 只在确实要改画面时复制一帧。点击高亮不再先拷到工作缓冲再拷进编码队列。
-                bool compose = _cropped || _webcam != null || drawCursor || clicks;
+                bool compose = alwaysCompose || clicks;
+
+                long beforeEnqueue = Stopwatch.GetTimestamp();
+                bool queued;
                 if (compose)
                 {
                     int len = outW * outH * 4;
@@ -564,13 +669,33 @@ public sealed class RecordingSession : IDisposable
                     if (drawCursor)
                         DrawCursorSpot(dest, outW, outH, hwnd);
                     DrawWebcamPip(dest, outW, outH, pipCorner);
-                    _writer.CommitFrame(dest);
+                    queued = _writer.CommitFrame(dest);
                 }
                 else
                 {
-                    _writer!.EnqueueFull(srcBuffer);
+                    queued = _writer!.EnqueueFull(srcBuffer);
                 }
+                if (!queued)
+                    break; // 写线程出错，或会话正在收场
                 _framesWritten++;
+
+                if (starting)
+                {
+                    long afterEnqueue = Stopwatch.GetTimestamp();
+                    if (afterEnqueue > startingUntil)
+                    {
+                        starting = false;
+                    }
+                    else if ((afterEnqueue - beforeEnqueue) * 1000.0 / frequency > StartupBlockMs)
+                    {
+                        // 起步时被 ffmpeg 卡住（它还没开始读输入）。不补拍——补出来的会是一串
+                        // 重复画面；直接把时间轴 0 点挪到现在，音频合成时按新的 0 点裁齐，音画仍然同步。
+                        long now = Stopwatch.GetTimestamp();
+                        _videoZero = now - _framesWritten * interval;
+                        next = now - interval; // 紧接着采下一帧
+                        starting = false;
+                    }
+                }
 
                 if (capture.SizeChanged)
                 {
@@ -582,13 +707,9 @@ public sealed class RecordingSession : IDisposable
                 long wait = next - Stopwatch.GetTimestamp();
                 if (wait > 0)
                 {
-                    int ms = (int)(wait * 1000 / Stopwatch.Frequency);
-                    if (ms > 1)
-                        Thread.Sleep(ms - 1);
-                    while (Stopwatch.GetTimestamp() < next)
-                        Thread.SpinWait(64);
+                    timer.WaitUntil(next);
                 }
-                else if (wait < -Stopwatch.Frequency)
+                else if (wait < -frequency)
                 {
                     next = Stopwatch.GetTimestamp(); // 落后超过 1 秒，重新对齐（等效丢帧）
                 }
@@ -675,8 +796,9 @@ public sealed class RecordingSession : IDisposable
     {
         if (_webcam == null)
             return;
-        if (!_webcam.TryCopyLatestFrame(out var cam, out int cw, out int ch) || cw < 1 || ch < 1)
+        if (!_webcam.CopyLatestFrameTo(ref _webcamFrameBuffer, out int cw, out int ch) || cw < 1 || ch < 1)
             return;
+        byte[] cam = _webcamFrameBuffer;
 
         Rectangle rect;
         if (_opts.WebcamCustomPosition)
@@ -754,113 +876,15 @@ public sealed class RecordingSession : IDisposable
         _encoder?.Dispose();
         _encoder = null;
 
-        // 停止音频 / 摄像头（仅内部创建的才 dispose）
-        _audioCapture?.Stop(); _audioCapture?.Dispose(); _audioCapture = null;
-        _systemAudioCapture?.Stop(); _systemAudioCapture?.Dispose(); _systemAudioCapture = null;
+        // 先把音频文件收尾（WAV 头要写回真实长度），再合成
+        StopAudio();
         // 共享实例不在这里 Stop：录制结束后预览窗口还要继续显示画面
         ReleaseOwnedWebcam();
 
-        if (encodeOk && AudioHasContent())
-        {
-            // 音频通道有效性：文件存在且大于 100 字节（WAV 头 44 字节 + 少量数据），
-            // 避免设备异常时留下 46 字节的空文件导致 ffmpeg 合成失败
-            bool hasMic = !string.IsNullOrEmpty(_audioWavePath) && File.Exists(_audioWavePath)
-                && new FileInfo(_audioWavePath!).Length > 100;
-            bool hasSys = !string.IsNullOrEmpty(_systemAudioWavePath) && File.Exists(_systemAudioWavePath)
-                && new FileInfo(_systemAudioWavePath!).Length > 100;
-
-            // 视频源必须有效（存在、够大、含视频流），否则跳过合成保留原视频
-            bool videoValid = File.Exists(_outputPath)
-                && new FileInfo(_outputPath).Length > 1000
-                && HasVideoStream(_outputPath);
-
-            if (!videoValid)
-            {
-                _audioMuxWarning = "视频文件无效，已跳过音频合成";
-            }
-            else
-            {
-                _tempMuxPath = Path.Combine(Path.GetTempPath(), $"qsrc_mux_{Guid.NewGuid():N}.mp4");
-                try
-                {
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = _ffmpegPath, UseShellExecute = false,
-                        CreateNoWindow = true, RedirectStandardError = true,
-                    };
-                    string sysFilter = BuildSysAudioFilter();
-                    string micFilter = BuildMicAudioFilter();
-
-                    if (hasMic && hasSys)
-                    {
-                        var args = new[] {
-                            "-y", "-hide_banner", "-loglevel", "error",
-                            "-i", _outputPath, "-i", _systemAudioWavePath, "-i", _audioWavePath,
-                            "-c:v", "copy",
-                            "-filter_complex", BuildDualChannelFilterComplex(sysFilter, micFilter),
-                            "-map", "0:v:0", "-map", "[aout]",
-                            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", _tempMuxPath };
-                        foreach (var a in args) psi.ArgumentList.Add(a);
-                    }
-                    else if (hasSys)
-                    {
-                        var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", _outputPath, "-i", _systemAudioWavePath, "-c:v", "copy" };
-                        // 单通道滤镜必须带 [1:a] 输入标记（输入 1 = 系统声音），
-                        // 并且要同时 -map 0:v:0（视频）和 [aout]（音频），否则输出只含一轨
-                        if (!string.IsNullOrEmpty(sysFilter)) args.AddRange(new[] { "-filter_complex", "[1:a]" + sysFilter + "[aout]", "-map", "0:v:0", "-map", "[aout]" });
-                        else args.AddRange(new[] { "-map", "0:v:0", "-map", "1:a:0" });
-                        args.AddRange(new[] { "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", _tempMuxPath });
-                        foreach (var a in args) psi.ArgumentList.Add(a);
-                    }
-                    else
-                    {
-                        var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", _outputPath, "-i", _audioWavePath, "-c:v", "copy" };
-                        // 单通道滤镜必须带 [1:a] 输入标记（输入 1 = 麦克风），
-                        // 并且要同时 -map 0:v:0（视频）和 [aout]（音频），否则输出只含一轨
-                        if (!string.IsNullOrEmpty(micFilter)) args.AddRange(new[] { "-filter_complex", "[1:a]" + micFilter + "[aout]", "-map", "0:v:0", "-map", "[aout]" });
-                        else args.AddRange(new[] { "-map", "0:v:0", "-map", "1:a:0" });
-                        args.AddRange(new[] { "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", _tempMuxPath });
-                        foreach (var a in args) psi.ArgumentList.Add(a);
-                    }
-
-                    var proc = Process.Start(psi)!;
-                    _ = proc.StandardError.ReadToEnd();
-                    bool muxOk = proc.WaitForExit(30000) && proc.ExitCode == 0;
-                    if (!muxOk)
-                    {
-                        proc.Kill(true);
-                        _audioMuxWarning = "音频合成失败，视频已保存（不含音频）";
-                    }
-                    else
-                    {
-                        // 关键防御：mux 输出必须同时含视频流和音频流才替换原视频，
-                        // 防止 ffmpeg 在视频源异常时只输出音频、覆盖掉唯一有效的视频
-                        if (HasVideoStream(_tempMuxPath) && HasAudioStream(_tempMuxPath))
-                        {
-                            try
-                            {
-                                if (File.Exists(_outputPath)) File.Delete(_outputPath);
-                                File.Move(_tempMuxPath, _outputPath);
-                            }
-                            catch (Exception ex) { _audioMuxWarning = "音频合成后替换文件失败：" + ex.Message; }
-                        }
-                        else
-                        {
-                            _audioMuxWarning = "音频合成输出异常，已保留原视频（不含音频）";
-                        }
-                    }
-                }
-                catch (Exception ex) { _audioMuxWarning = "音频合成出错：" + ex.Message; }
-                finally
-                {
-                    try { if (!string.IsNullOrEmpty(_audioWavePath) && File.Exists(_audioWavePath)) File.Delete(_audioWavePath); } catch { }
-                    _audioWavePath = null;
-                    try { if (!string.IsNullOrEmpty(_systemAudioWavePath) && File.Exists(_systemAudioWavePath)) File.Delete(_systemAudioWavePath); } catch { }
-                    _systemAudioWavePath = null;
-                    try { if (!string.IsNullOrEmpty(_tempMuxPath) && File.Exists(_tempMuxPath)) File.Delete(_tempMuxPath); } catch { }
-                }
-            }
-        }
+        if (encodeOk)
+            _audioMuxWarning = MuxAudio();
+        else
+            CleanupTempFiles(); // 视频都没成，临时录音也就没有用了
 
         IsRecording = false;
 
@@ -871,7 +895,7 @@ public sealed class RecordingSession : IDisposable
             Duration = RecordedDuration,
             StopReason = _stopReason,
             Error = _error,
-            AudioWarning = _audioMuxWarning,
+            AudioWarning = JoinWarnings(_audioMuxWarning, _audioDeviceWarning),
             WebcamWarning = _webcamWarning,
             Success = encodeOk && _error == null && File.Exists(_outputPath),
             EncoderUsed = _encoderUsed,
@@ -886,17 +910,180 @@ public sealed class RecordingSession : IDisposable
             try { if (File.Exists(_outputPath)) File.Delete(_outputPath); } catch { }
         }
 
-        Completed?.Invoke(result);
+        var handlers = Completed?.GetInvocationList();
+        if (handlers == null)
+            return;
+        foreach (var handler in handlers)
+        {
+            try { ((Action<RecordingResult>)handler)(result); }
+            catch { /* UI teardown must not crash the capture thread. */ }
+        }
     }
 
-    private bool AudioHasContent() =>
-        (!string.IsNullOrEmpty(_audioWavePath) && File.Exists(_audioWavePath ?? ""))
-        || (!string.IsNullOrEmpty(_systemAudioWavePath) && File.Exists(_systemAudioWavePath ?? ""));
+    private static bool HasAudioContent(string? path)
+        // WAV 头 + 少量数据才算有效；设备异常时会留下几十字节的空文件
+        => !string.IsNullOrEmpty(path) && File.Exists(path) && new FileInfo(path).Length > 100;
 
-    /// <summary>用 ffmpeg 探测文件是否含视频流（避免把只有音频的结果当作成功）。</summary>
+    /// <summary>
+    /// 把录好的音频合进视频（-c:v copy，不重新编码画面）。返回警告信息；返回 null 表示没问题，
+    /// 或者没有任何一路音频采到内容（例如只录系统声音而全程静音），这时保留无声视频。
+    /// </summary>
+    private string? MuxAudio()
+    {
+        bool hasMic = HasAudioContent(_audioWavePath);
+        bool hasSys = HasAudioContent(_systemAudioWavePath);
+        if (!hasMic && !hasSys)
+            return null;
+
+        string sysFilter = BuildSysAudioFilter();
+        string micFilter = BuildMicAudioFilter();
+
+        // 音画对齐：每路音频的 0 点是它开始采集的时刻，画面的 0 点是 _videoZero。
+        // 音频比画面早开始的那一段裁掉（-ss），晚开始的往后推（-itsoffset）。
+        void AddAudioInput(List<string> args, long startTimestamp, string path)
+        {
+            var (option, seconds) = AudioSync.InputOption(
+                AudioSync.LeadSeconds(startTimestamp, _videoZero, Stopwatch.Frequency));
+            if (option.Length > 0)
+            {
+                args.Add(option);
+                args.Add(seconds.ToString("0.###", CultureInfo.InvariantCulture));
+            }
+            args.Add("-i");
+            args.Add(path);
+        }
+
+        var args = new List<string> { "-y", "-hide_banner", "-loglevel", "error", "-i", _outputPath };
+        if (hasMic && hasSys)
+        {
+            AddAudioInput(args, _systemAudioStart, _systemAudioWavePath!); // 输入 1 = 系统声音
+            AddAudioInput(args, _audioStart, _audioWavePath!);            // 输入 2 = 麦克风
+            args.AddRange(new[]
+            {
+                "-c:v", "copy",
+                "-filter_complex", BuildDualChannelFilterComplex(sysFilter, micFilter),
+                "-map", "0:v:0", "-map", "[aout]",
+            });
+        }
+        else if (hasSys)
+        {
+            AddAudioInput(args, _systemAudioStart, _systemAudioWavePath!);
+            args.AddRange(new[] { "-c:v", "copy" });
+            // 单通道滤镜必须带 [1:a] 输入标记（输入 1 = 系统声音），
+            // 并且要同时 -map 0:v:0（视频）和 [aout]（音频），否则输出只含一轨
+            if (!string.IsNullOrEmpty(sysFilter))
+                args.AddRange(new[] { "-filter_complex", "[1:a]" + sysFilter + "[aout]", "-map", "0:v:0", "-map", "[aout]" });
+            else
+                args.AddRange(new[] { "-map", "0:v:0", "-map", "1:a:0" });
+        }
+        else
+        {
+            AddAudioInput(args, _audioStart, _audioWavePath!);
+            args.AddRange(new[] { "-c:v", "copy" });
+            // 单通道滤镜必须带 [1:a] 输入标记（输入 1 = 麦克风），
+            // 并且要同时 -map 0:v:0（视频）和 [aout]（音频），否则输出只含一轨
+            if (!string.IsNullOrEmpty(micFilter))
+                args.AddRange(new[] { "-filter_complex", "[1:a]" + micFilter + "[aout]", "-map", "0:v:0", "-map", "[aout]" });
+            else
+                args.AddRange(new[] { "-map", "0:v:0", "-map", "1:a:0" });
+        }
+        args.AddRange(new[] { "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart" });
+
+        // 与最终文件放在同一目录/卷上，便于安全替换，避免跨卷移动失败。
+        _tempMuxPath = Path.Combine(Path.GetDirectoryName(_outputPath)!, $".qsrc_mux_{Guid.NewGuid():N}.mp4");
+        args.Add(_tempMuxPath);
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = _ffmpegPath, UseShellExecute = false,
+                CreateNoWindow = true, RedirectStandardError = true,
+            };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+
+            using var proc = Process.Start(psi);
+            if (proc == null)
+                return "无法启动音频合成进程，视频已保存（不含音频）";
+
+            // 异步排空 stderr，避免重定向管道写满；先等进程退出，不能用 ReadToEnd 阻塞在超时之前。
+            Task<string> stderrRead = proc.StandardError.ReadToEndAsync();
+            bool exited = proc.WaitForExit(30000);
+            if (!exited)
+            {
+                try { proc.Kill(true); } catch { }
+                exited = proc.WaitForExit(3000);
+            }
+            if (!exited)
+                return "音频合成超时且无法结束 ffmpeg，视频已保存（不含音频）";
+
+            string stderr;
+            try
+            {
+                stderr = stderrRead.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            }
+            catch (TimeoutException)
+            {
+                return "读取音频合成日志超时，视频已保存（不含音频）";
+            }
+
+            bool muxOk = proc.ExitCode == 0;
+            if (!muxOk)
+            {
+                try { proc.Kill(true); } catch { }
+                return "音频合成失败，视频已保存（不含音频）：" + FirstLine(stderr);
+            }
+
+            // 关键防御：mux 输出必须同时含视频流和音频流才替换原视频，
+            // 防止 ffmpeg 在视频源异常时只输出音频、覆盖掉唯一有效的视频
+            if (!HasVideoStream(_tempMuxPath) || !HasAudioStream(_tempMuxPath))
+                return "音频合成输出异常，已保留原视频（不含音频）";
+
+            try
+            {
+                if (File.Exists(_outputPath))
+                    File.Replace(_tempMuxPath, _outputPath, null);
+                else
+                    File.Move(_tempMuxPath, _outputPath);
+                _tempMuxPath = null;
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return "音频合成后替换文件失败：" + ex.Message;
+            }
+        }
+        catch (Exception ex)
+        {
+            return "音频合成出错：" + ex.Message;
+        }
+        finally
+        {
+            CleanupTempFiles();
+        }
+    }
+
+    /// <summary>清掉临时录音和没替换成功的合成结果。</summary>
+    private void CleanupTempFiles()
+    {
+        try { if (!string.IsNullOrEmpty(_audioWavePath) && File.Exists(_audioWavePath)) File.Delete(_audioWavePath); } catch { }
+        _audioWavePath = null;
+        try { if (!string.IsNullOrEmpty(_systemAudioWavePath) && File.Exists(_systemAudioWavePath)) File.Delete(_systemAudioWavePath); } catch { }
+        _systemAudioWavePath = null;
+        try { if (!string.IsNullOrEmpty(_tempMuxPath) && File.Exists(_tempMuxPath)) File.Delete(_tempMuxPath); } catch { }
+        _tempMuxPath = null;
+    }
+
+    private static string FirstLine(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return "";
+        string line = text.Trim().Split('\n')[0].Trim();
+        return line.Length > 200 ? line[..200] : line;
+    }
+
     private bool HasVideoStream(string path) => ProbeHasStream(path, "Video:");
 
-    /// <summary>用 ffmpeg 探测文件是否含音频流。</summary>
     private bool HasAudioStream(string path) => ProbeHasStream(path, "Audio:");
 
     private bool ProbeHasStream(string path, string streamKind)
@@ -906,14 +1093,24 @@ public sealed class RecordingSession : IDisposable
             var psi = new ProcessStartInfo
             {
                 FileName = _ffmpegPath, UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardError = true, RedirectStandardOutput = true,
+                RedirectStandardError = true,
             };
             psi.ArgumentList.Add("-i"); psi.ArgumentList.Add(path);
             psi.ArgumentList.Add("-hide_banner");
-            var p = Process.Start(psi);
+            using var p = Process.Start(psi);
             if (p == null) return false;
-            var err = p.StandardError.ReadToEnd();
-            p.WaitForExit(3000);
+            Task<string> stderrRead = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(3000))
+            {
+                try
+                {
+                    p.Kill(true);
+                    _ = p.WaitForExit(1000);
+                }
+                catch { }
+                return false;
+            }
+            string err = stderrRead.WaitAsync(TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
             return err.Contains("Stream #") && err.Contains(streamKind);
         }
         catch
@@ -927,7 +1124,8 @@ public sealed class RecordingSession : IDisposable
         // 系统声音为设备原生格式（可能 48000Hz float），统一转换到 44100Hz 16bit 立体声
         // 以便与麦克风 amix 混音（amix 要求输入格式一致）
         var parts = new List<string> { "aformat=channel_layouts=stereo:sample_fmts=s16:sample_rates=44100" };
-        if (Math.Abs(_opts.SysVolume - 1.0) > 0.01) parts.Add($"volume={_opts.SysVolume:N3}");
+        if (Math.Abs(_opts.SysVolume - 1.0) > 0.01)
+            parts.Add($"volume={_opts.SysVolume.ToString("0.###", CultureInfo.InvariantCulture)}");
         if (_opts.SysBass != 0) parts.Add($"bass=g={_opts.SysBass}:f=100:w=0.7");
         if (_opts.SysTreble != 0) parts.Add($"treble=g={_opts.SysTreble}:f=3000:w=0.7");
         return string.Join(",", parts);
@@ -937,7 +1135,8 @@ public sealed class RecordingSession : IDisposable
     {
         // 麦克风为设备原生格式（可能 48000Hz float），统一转换到 44100Hz 16bit 立体声
         var parts = new List<string> { "aformat=channel_layouts=stereo:sample_fmts=s16:sample_rates=44100" };
-        if (Math.Abs(_opts.MicVolume - 1.0) > 0.01) parts.Add($"volume={_opts.MicVolume:N3}");
+        if (Math.Abs(_opts.MicVolume - 1.0) > 0.01)
+            parts.Add($"volume={_opts.MicVolume.ToString("0.###", CultureInfo.InvariantCulture)}");
         if (_opts.MicNoiseGate)
             // 阈值压到 -60dB：只过滤绝对静音，避免把正常说话（尤其音量偏小）当噪声关掉。
             // attack 从 200ms 缩短到 20ms，避免吞掉语音开头的辅音。
@@ -950,7 +1149,7 @@ public sealed class RecordingSession : IDisposable
         // 滤镜可能为空（未启用音效）；ffmpeg 不接受空滤镜名，用 anull 占位保证语法合法
         string sysPart = string.IsNullOrEmpty(sysFilter) ? "[1:a]anull[sys]" : $"[1:a]{sysFilter}[sys]";
         string micPart = string.IsNullOrEmpty(micFilter) ? "[2:a]anull[mic]" : $"[2:a]{micFilter}[mic]";
-        return $"{sysPart};{micPart};[sys][mic]amix=inputs=2:duration=shortest:dropout_transition=2[aout]";
+        return $"{sysPart};{micPart};[sys][mic]amix=inputs=2:duration=longest:dropout_transition=2[aout]";
     }
 
     /// <summary>只释放会话自己创建的摄像头。共享实例留给预览窗口。</summary>
@@ -965,16 +1164,47 @@ public sealed class RecordingSession : IDisposable
         _webcam = null;
     }
 
-    public void Pause() => _paused = true;
+    /// <summary>
+    /// 请求停止并立即返回。等编码、合成音频这些收尾都在采集线程上做，做完触发 <see cref="Completed"/>。
+    /// 界面线程只调这个，不会被收尾过程卡住。
+    /// </summary>
+    public void RequestStop()
+    {
+        if (_finalizing)
+            return;
+        _finalizing = true;
+        _stop = true;
+        // 采集线程可能正等着写线程腾队列位置：唤醒它，让它去看 _stop
+        _writer?.Abort();
+    }
 
-    public void Resume() => _paused = false;
+    /// <summary>阻塞到会话真正结束（收尾做完、Completed 已触发）。返回是否在超时前结束。</summary>
+    public bool WaitForCompletion(int timeoutMs = 60000)
+        => _loop?.Join(timeoutMs) ?? true;
 
+    /// <summary>请求停止，并等收尾做完再返回。界面线程请用 <see cref="RequestStop"/>。</summary>
     public void Stop()
     {
-        if (!IsRecording)
+        RequestStop();
+        WaitForCompletion();
+    }
+
+    public void Pause()
+    {
+        if (_paused)
             return;
-        _stop = true;
-        _loop?.Join(20000);
+        _paused = true;
+        _audioCapture?.Pause();
+        _systemAudioCapture?.Pause();
+    }
+
+    public void Resume()
+    {
+        if (!_paused)
+            return;
+        _audioCapture?.Resume();
+        _systemAudioCapture?.Resume();
+        _paused = false;
     }
 
     public void Dispose()

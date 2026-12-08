@@ -21,15 +21,23 @@ public sealed class WebcamCapture : IDisposable
     private readonly object _frameLock = new();
     private MediaCapture? _capture;
     private MediaFrameReader? _reader;
-    private byte[]? _latest;
+    // 两块缓冲交替写：一块对外发布，另一块接下一帧。不再每帧 new 一块 1MB 以上的大数组
+    // （那样每秒几十次大对象分配，会不停地触发垃圾回收，整个进程都跟着一顿一顿）
+    private readonly byte[]?[] _buffers = new byte[]?[2];
+    private int _latestIndex = -1;
     private int _latestW;
     private int _latestH;
+    private int _copying;          // 1 = 正在往缓冲里拷一帧；回调并发时直接丢掉后到的那帧
+    private long _frameCount;
     private bool _started;
     private bool _disposed;
     private string? _error;
 
     public string? LastError => _error;
     public bool IsRunning => _started && !_disposed;
+
+    /// <summary>已经发布的帧数。每来一帧新画面加一，预览窗口靠它判断有没有新帧可画。</summary>
+    public long FrameCount => Interlocked.Read(ref _frameCount);
 
     public static IReadOnlyList<WebcamDeviceInfo> EnumerateDevices()
     {
@@ -219,6 +227,8 @@ public sealed class WebcamCapture : IDisposable
 
     private void OnFrameArrived(MediaFrameReader sender, MediaFrameArrivedEventArgs args)
     {
+        if (Interlocked.CompareExchange(ref _copying, 1, 0) != 0)
+            return; // 上一帧还没拷完：这帧不要，别把回调堆起来
         try
         {
             using var frame = sender.TryAcquireLatestFrame();
@@ -263,7 +273,7 @@ public sealed class WebcamCapture : IDisposable
                 if (w < 1 || h < 1)
                     return;
 
-                byte[] buffer = new byte[w * h * 4];
+                (byte[] buffer, int index) = RentBuffer(w * h * 4);
                 if (!TryCopyBgra(bmp, buffer, w, h))
                     return;
 
@@ -273,10 +283,11 @@ public sealed class WebcamCapture : IDisposable
 
                 lock (_frameLock)
                 {
-                    _latest = buffer;
+                    _latestIndex = index;
                     _latestW = w;
                     _latestH = h;
                 }
+                Interlocked.Increment(ref _frameCount);
             }
             finally
             {
@@ -287,6 +298,26 @@ public sealed class WebcamCapture : IDisposable
         catch
         {
             // 单帧失败忽略
+        }
+        finally
+        {
+            Volatile.Write(ref _copying, 0);
+        }
+    }
+
+    /// <summary>取一块可以写的缓冲：正在对外发布的那块不能动，用另一块。尺寸变了才重新分配。</summary>
+    private (byte[] Buffer, int Index) RentBuffer(int length)
+    {
+        lock (_frameLock)
+        {
+            int index = _latestIndex == 0 ? 1 : 0;
+            byte[]? buffer = _buffers[index];
+            if (buffer == null || buffer.Length != length)
+            {
+                buffer = new byte[length];
+                _buffers[index] = buffer;
+            }
+            return (buffer, index);
         }
     }
 
@@ -356,27 +387,51 @@ public sealed class WebcamCapture : IDisposable
         int nonZero = 0;
         for (int i = 0; i + 2 < bgra.Length; i += step)
         {
-            if (bgra[i] > 8 || bgra[i + 1] > 8 || bgra[i + 2] > 8)
+            if (bgra[i] > 1 || bgra[i + 1] > 1 || bgra[i + 2] > 1)
                 nonZero++;
         }
-        return nonZero < 3;
+        // 低照度画面也可能是有效画面；只丢弃真正全零的坏帧。
+        return nonZero == 0;
     }
 
-    /// <summary>拷贝最新一帧引用；无帧时返回 false。调用方只读、勿修改数组。</summary>
-    public bool TryCopyLatestFrame(out byte[] bgra, out int width, out int height)
+    /// <summary>把最新帧复制到调用方提供的缓冲区，复制期间阻止采集线程复用该缓冲。</summary>
+    public bool CopyLatestFrameTo(ref byte[] destination, out int width, out int height)
     {
         lock (_frameLock)
         {
-            if (_latest == null || _latestW < 1 || _latestH < 1)
+            byte[]? latest = _latestIndex >= 0 ? _buffers[_latestIndex] : null;
+            if (latest == null || _latestW < 1 || _latestH < 1)
             {
-                bgra = Array.Empty<byte>();
                 width = 0;
                 height = 0;
                 return false;
             }
-            bgra = _latest;
             width = _latestW;
             height = _latestH;
+            int bytes = checked(width * height * 4);
+            if (destination.Length < bytes)
+                destination = new byte[bytes];
+            Buffer.BlockCopy(latest, 0, destination, 0, bytes);
+            return true;
+        }
+    }
+
+    /// <summary>兼容旧调用方；返回的是快照，不会被采集线程同时改写。</summary>
+    public bool TryCopyLatestFrame(out byte[] bgra, out int width, out int height)
+    {
+        lock (_frameLock)
+        {
+            byte[]? latest = _latestIndex >= 0 ? _buffers[_latestIndex] : null;
+            if (latest == null || _latestW < 1 || _latestH < 1)
+            {
+                bgra = Array.Empty<byte>();
+                width = height = 0;
+                return false;
+            }
+            width = _latestW;
+            height = _latestH;
+            bgra = new byte[checked(width * height * 4)];
+            Buffer.BlockCopy(latest, 0, bgra, 0, bgra.Length);
             return true;
         }
     }
@@ -387,7 +442,9 @@ public sealed class WebcamCapture : IDisposable
         _started = false;
         lock (_frameLock)
         {
-            _latest = null;
+            _latestIndex = -1;
+            _buffers[0] = null;
+            _buffers[1] = null;
             _latestW = 0;
             _latestH = 0;
         }

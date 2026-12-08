@@ -1,6 +1,7 @@
 using System;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
+using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Direct3D11;
 using Windows.Win32.Graphics.Dxgi.Common;
 
@@ -118,6 +119,8 @@ internal sealed unsafe class WgcCapture : IDisposable
 
                 D3D11_MAPPED_SUBRESOURCE mapped;
                 _d3d.Context->Map((ID3D11Resource*)_staging, 0, D3D11_MAP.D3D11_MAP_READ, 0, &mapped);
+                if (mapped.pData == null)
+                    return false;
                 try
                 {
                     int width = Math.Min((int)desc.Width, _stagingW);

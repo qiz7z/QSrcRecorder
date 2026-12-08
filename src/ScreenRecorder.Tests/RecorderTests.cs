@@ -127,9 +127,13 @@ public class OutputFileTests
         try
         {
             string path = OutputFile.BuildPath(folder);
+            string nextPath = OutputFile.BuildPath(folder);
             Assert.True(Directory.Exists(folder));
             Assert.StartsWith("屏幕录制_", Path.GetFileName(path));
             Assert.EndsWith(".mp4", Path.GetFileName(path));
+            Assert.NotEqual(path, nextPath);
+            Assert.False(File.Exists(path));
+            Assert.False(File.Exists(nextPath));
         }
         finally
         {
@@ -396,5 +400,229 @@ public class PipCompositorTests
             ScreenRecorder.Capture.PipCompositor.ParseCorner(null));
         Assert.Equal(ScreenRecorder.Capture.PipCorner.TopLeft,
             ScreenRecorder.Capture.PipCompositor.ParseCorner("TopLeft"));
+    }
+}
+
+public class TimelinePaddingTests
+{
+    // 48kHz、32 位浮点、立体声：每秒 384000 字节，一帧 8 字节
+    private const int Rate = 384000;
+    private const int Block = 8;
+    private static long Ts(double seconds) => (long)(seconds * 10_000_000);
+
+    [Fact]
+    public void 正常采集_不补静音()
+    {
+        // 采了 10ms，到了 10ms 的数据，这批数据自己长 10ms
+        int pad = ScreenRecorder.Audio.TimelinePadding.PadBytes(Ts(0), Ts(0.010), 10_000_000, 0, Rate / 100, Rate, Block);
+        Assert.Equal(0, pad);
+    }
+
+    [Fact]
+    public void 正常采集中途_不补静音()
+    {
+        // 已经写了 5 秒，现在 5.01 秒，来了一批 10ms 的数据
+        int pad = ScreenRecorder.Audio.TimelinePadding.PadBytes(Ts(0), Ts(5.010), 10_000_000, 5L * Rate, Rate / 100, Rate, Block);
+        Assert.Equal(0, pad);
+    }
+
+    [Fact]
+    public void 系统静音一秒后来数据_把这一秒补上()
+    {
+        // 系统声音回环：没声音时不产出数据。1 秒后来了第一批（10ms）
+        int pad = ScreenRecorder.Audio.TimelinePadding.PadBytes(Ts(0), Ts(1.0), 10_000_000, 0, Rate / 100, Rate, Block);
+        // 1000ms - 这批 10ms 音频 - 留给采集延迟的 20ms = 970ms
+        Assert.Equal(Rate * 970 / 1000, pad);
+        Assert.Equal(0, pad % Block);
+    }
+
+    [Fact]
+    public void 落后不到门槛_不补()
+    {
+        int pad = ScreenRecorder.Audio.TimelinePadding.PadBytes(Ts(0), Ts(0.050), 10_000_000, 0, 0, Rate, Block);
+        Assert.Equal(0, pad);
+    }
+
+    [Fact]
+    public void 补完之后_时间轴和真实时钟对齐_不再重复补()
+    {
+        // 1 秒时补了 970ms 又写了 10ms 数据，这时已写 980ms；剩余延迟在容差内
+        long written = Rate * 970 / 1000 + Rate / 100;
+        int pad = ScreenRecorder.Audio.TimelinePadding.PadBytes(Ts(0), Ts(1.0), 10_000_000, written, Rate / 100, Rate, Block);
+        Assert.Equal(0, pad);
+    }
+
+    [Fact]
+    public void 补的字节数_按块对齐()
+    {
+        // 44.1kHz 16 位立体声：块 4 字节
+        int pad = ScreenRecorder.Audio.TimelinePadding.PadBytes(1.0, 0.0, 0.0, 44100 * 4, 4);
+        Assert.True(pad > 0);
+        Assert.Equal(0, pad % 4);
+    }
+
+    [Fact]
+    public void 采集还没开始_不补()
+    {
+        // 时间戳为 0 或时钟倒退都不该补出一大段
+        Assert.Equal(0, ScreenRecorder.Audio.TimelinePadding.PadBytes(Ts(5), Ts(3), 10_000_000, 0, 0, Rate, Block));
+        Assert.Equal(0, ScreenRecorder.Audio.TimelinePadding.PadBytes(Ts(0), Ts(3), 0, 0, 0, Rate, Block));
+    }
+}
+
+public class AudioSyncTests
+{
+    private const long Freq = 10_000_000;
+
+    [Fact]
+    public void 音频比画面早开始_裁掉开头()
+    {
+        double lead = ScreenRecorder.Audio.AudioSync.LeadSeconds(Ts(1.0), Ts(1.25), Freq);
+        Assert.Equal(0.25, lead, 6);
+        Assert.Equal(("-ss", 0.25), ScreenRecorder.Audio.AudioSync.InputOption(lead));
+    }
+
+    [Fact]
+    public void 音频比画面晚开始_往后推()
+    {
+        double lead = ScreenRecorder.Audio.AudioSync.LeadSeconds(Ts(1.3), Ts(1.0), Freq);
+        Assert.Equal(("-itsoffset", 0.3), ScreenRecorder.Audio.AudioSync.InputOption(lead));
+    }
+
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(0.009)]
+    [InlineData(-0.009)]
+    public void 差得很少_不加选项(double lead)
+    {
+        Assert.Equal(("", 0.0), ScreenRecorder.Audio.AudioSync.InputOption(lead));
+    }
+
+    [Fact]
+    public void 音频没开始过_不偏移()
+    {
+        Assert.Equal(0, ScreenRecorder.Audio.AudioSync.LeadSeconds(0, Ts(1.0), Freq));
+    }
+
+    private static long Ts(double seconds) => (long)(seconds * Freq);
+}
+
+public class ActiveTimelineClockTests
+{
+    [Fact]
+    public void 暂停期间时间停止_恢复后继续累计有效时间()
+    {
+        var clock = new ScreenRecorder.Audio.ActiveTimelineClock();
+        clock.Reset();
+
+        Assert.Equal(100, clock.EffectiveTimestamp(100));
+        clock.Pause(300);
+        Assert.Equal(300, clock.EffectiveTimestamp(300));
+        Assert.Equal(300, clock.EffectiveTimestamp(800));
+
+        clock.Resume(800);
+        Assert.Equal(300, clock.EffectiveTimestamp(800));
+        Assert.Equal(400, clock.EffectiveTimestamp(900));
+    }
+}
+
+public class GlowFalloffTests
+{
+    [Fact]
+    public void 贴着边缘_剩一半的光()
+    {
+        Assert.Equal(0.5, ScreenRecorder.UI.GlowFalloff.NormalTail(0), 6);
+        Assert.Equal(0.5, ScreenRecorder.UI.GlowFalloff.Intensity(0, 14, 1.0), 6);
+    }
+
+    [Fact]
+    public void 正态尾部_和标准值对得上()
+    {
+        // Q(1.96) = 0.025，Q(3) = 0.00135
+        Assert.Equal(0.025, ScreenRecorder.UI.GlowFalloff.NormalTail(1.96), 2);
+        Assert.Equal(0.001349898, ScreenRecorder.UI.GlowFalloff.NormalTail(3.0), 6);
+    }
+
+    [Fact]
+    public void 越远越淡_到边界归零()
+    {
+        double previous = 1;
+        for (double d = 0; d < 14; d += 0.5)
+        {
+            double v = ScreenRecorder.UI.GlowFalloff.Intensity(d, 14, 1.0);
+            Assert.True(v <= previous, $"离边缘 {d} 处不该比里面更亮");
+            previous = v;
+        }
+        Assert.Equal(0, ScreenRecorder.UI.GlowFalloff.Intensity(14, 14, 1.0));
+        Assert.Equal(0, ScreenRecorder.UI.GlowFalloff.Intensity(20, 14, 1.0));
+    }
+
+    [Fact]
+    public void 半透明的卡片_光也按比例变淡()
+    {
+        double solid = ScreenRecorder.UI.GlowFalloff.Intensity(2, 14, 1.0);
+        double translucent = ScreenRecorder.UI.GlowFalloff.Intensity(2, 14, 0.75);
+        Assert.Equal(solid * 0.75, translucent, 6);
+    }
+}
+
+public class FrameWriterQueueTests
+{
+    [Fact]
+    public async Task 队列满了_等写线程腾位置_而不是丢帧()
+    {
+        var gate = new ManualResetEventSlim(false);
+        int written = 0;
+        using var queue = new FrameWriterQueue((_, _, _) =>
+        {
+            gate.Wait(TimeSpan.FromSeconds(10));
+            Interlocked.Increment(ref written);
+        });
+        queue.Start();
+
+        // 第 1 块被写线程拿走（卡在 gate 上），后面最多再排 3 块
+        for (int i = 0; i < 4; i++)
+            Assert.True(queue.EnqueueFull(new byte[16]));
+        var fifth = Task.Run(() => queue.EnqueueFull(new byte[16]));
+        await Task.Delay(400);
+        Assert.False(fifth.IsCompleted); // 队列满：第 5 块必须等
+
+        gate.Set();
+        Assert.True(await fifth.WaitAsync(TimeSpan.FromSeconds(5))); // 等到了位置，没有丢
+        queue.Complete(5000);
+        Assert.Equal(5, written);
+    }
+
+    [Fact]
+    public async Task 会话要收场_立刻放开等着入队的采集线程()
+    {
+        var gate = new ManualResetEventSlim(false);
+        using var queue = new FrameWriterQueue((_, _, _) => gate.Wait(TimeSpan.FromSeconds(10)));
+        queue.Start();
+        for (int i = 0; i < 4; i++)
+            Assert.True(queue.EnqueueFull(new byte[16]));
+        var blocked = Task.Run(() => queue.CommitFrame(new byte[16]));
+        await Task.Delay(400);
+        Assert.False(blocked.IsCompleted);
+
+        queue.Abort();
+        Assert.False(await blocked.WaitAsync(TimeSpan.FromSeconds(2))); // 这一块没排进去，调用方据此收场
+
+        gate.Set();
+        queue.Complete(5000);
+    }
+
+    [Fact]
+    public void 写入出错_记下错误并停止收帧()
+    {
+        using var queue = new FrameWriterQueue((_, _, _) => throw new IOException("管道断了"));
+        queue.Start();
+        Assert.True(queue.EnqueueFull(new byte[16]));
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (queue.WriteError == null && DateTime.UtcNow < deadline)
+            Thread.Sleep(10);
+        Assert.Equal("管道断了", queue.WriteError);
+        Assert.False(queue.EnqueueFull(new byte[16]));
     }
 }

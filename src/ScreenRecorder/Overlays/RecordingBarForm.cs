@@ -60,7 +60,7 @@ public sealed class RecordingBarForm : Form
         _btnStop.FlatAppearance.MouseOverBackColor = Theme.BrandHover;
         _btnStop.FlatAppearance.MouseDownBackColor = Theme.BrandHover;
         _btnStop.FlatAppearance.BorderColor = Theme.Brand;
-        _btnStop.Click += (_, _) => _session.Stop();
+        _btnStop.Click += (_, _) => StopRecording();
 
         _btnHide.Text = "隐藏";
         Theme.StyleFlatButton(_btnHide);
@@ -136,6 +136,8 @@ public sealed class RecordingBarForm : Form
 
     private void TogglePause()
     {
+        if (_session.IsFinalizing)
+            return;
         if (_session.IsPaused)
             _session.Resume();
         else
@@ -143,8 +145,27 @@ public sealed class RecordingBarForm : Form
         RefreshStatus();
     }
 
+    /// <summary>只发停止请求就返回：等编码、合成音频在后台做，这里不会被卡住。</summary>
+    private void StopRecording()
+    {
+        if (_session.IsFinalizing)
+            return;
+        _session.RequestStop();
+        RefreshStatus();
+    }
+
     private void RefreshStatus()
     {
+        if (_session.IsFinalizing)
+        {
+            // 画面已经停了，正在等编码、合成音频：按钮先按不动，告诉用户还在保存
+            if (!_btnPause.Enabled)
+                return;
+            _btnPause.Enabled = false;
+            _btnStop.Enabled = false;
+            _btnPause.Text = "保存中";
+            return;
+        }
         _lblTime.Text = _session.RecordedDuration.ToString(@"mm\:ss");
         _btnPause.Text = _session.IsPaused ? "继续 F10" : "暂停 F10";
         double target = Environment.TickCount64 - _lastActiveTick > 5000 ? 0.6 : 1.0;

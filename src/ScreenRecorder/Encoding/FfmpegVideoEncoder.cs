@@ -91,8 +91,10 @@ public sealed class FfmpegVideoEncoder : IDisposable
         _proc = Process.Start(psi)
             ?? throw new InvalidOperationException("无法启动 ffmpeg 进程。");
 
-        // 编码是后台批处理活：低于正常优先级，避免软编吃满 CPU 时卡住界面
-        try { _proc.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+        // 软件编码是重活：降到低于正常优先级，吃满 CPU 时也不至于卡住界面。
+        // 硬件编码本身很轻，保持正常优先级——它一旦被前台程序挤到读不动管道，画面就会积压
+        bool software = string.Equals(CodecName, "libx264", StringComparison.OrdinalIgnoreCase);
+        try { _proc.PriorityClass = software ? ProcessPriorityClass.BelowNormal : ProcessPriorityClass.Normal; } catch { }
 
         _proc.ErrorDataReceived += (_, e) =>
         {
@@ -106,14 +108,32 @@ public sealed class FfmpegVideoEncoder : IDisposable
             }
         };
         _proc.BeginErrorReadLine();
+        // 这里不再固定等 300ms 看 ffmpeg 会不会立刻退出：每次开录白等 300ms。
+        // 改由会话在起完音频设备后调 ThrowIfExitedEarly() 接住“启动即失败”，之后中途失败由写线程上报。
+    }
 
-        // 立刻失败（参数错误/驱动拒绝）时提前暴露，而不是等到断管
-        if (_proc.WaitForExit(300))
+    private string CodecName
+    {
+        get
         {
-            Failed = true;
-            throw new InvalidOperationException(
-                $"ffmpeg 启动即退出（退出码 {_proc.ExitCode}）：{ErrorTail}");
+            int i = Array.IndexOf(_args, "-c:v");
+            return i >= 0 && i + 1 < _args.Length ? _args[i + 1] : "";
         }
+    }
+
+    /// <summary>
+    /// ffmpeg 已经退出（参数错误/驱动拒绝等启动即失败的情况）时抛出带 stderr 的异常。
+    /// 调用方可以借此无缝换成软件编码；没退出就立刻返回，不花时间等。
+    /// </summary>
+    public void ThrowIfExitedEarly()
+    {
+        if (_proc == null)
+            throw new InvalidOperationException("编码器尚未启动。");
+        if (!_proc.HasExited)
+            return;
+        Failed = true;
+        throw new InvalidOperationException(
+            $"ffmpeg 启动即退出（退出码 {_proc.ExitCode}）：{ErrorTail}");
     }
 
     public bool HasExited => _proc?.HasExited ?? true;
@@ -131,8 +151,14 @@ public sealed class FfmpegVideoEncoder : IDisposable
         try
         {
             var stdin = _proc.StandardInput.BaseStream;
-            stdin.Write(buffer, offset, count);
-            stdin.Flush();
+            var write = stdin.WriteAsync(buffer.AsMemory(offset, count));
+            if (!write.AsTask().Wait(TimeSpan.FromSeconds(5)))
+            {
+                Failed = true;
+                try { _proc.Kill(true); } catch { }
+                throw new IOException("ffmpeg 管道写入超时。");
+            }
+            write.GetAwaiter().GetResult();
         }
         catch (IOException ex)
         {

@@ -13,7 +13,7 @@
 
 A Windows screen recorder. Unpack it and run it. No .NET install.
 
-<a href="https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4"><img alt="v0.4" src="https://img.shields.io/badge/version-v0.4-00d4ff?style=flat-square&labelColor=0d1117&color=00d4ff"></a>
+<a href="https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4.1"><img alt="v0.4.1" src="https://img.shields.io/badge/version-v0.4.1-00d4ff?style=flat-square&labelColor=0d1117&color=00d4ff"></a>
 <a href="https://dotnet.microsoft.com/"><img alt=".NET 8" src="https://img.shields.io/badge/.NET-8-0d1117?style=flat-square&logo=dotnet&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
 <a href="https://github.com/qiz7z/QSrcRecorder/releases"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0d1117?style=flat-square&logo=windows&logoColor=00d4ff&labelColor=161b22&color=0d1117"></a>
 <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-0d1117?style=flat-square&labelColor=161b22&color=0d1117"></a>
@@ -26,7 +26,7 @@ A Windows screen recorder. Unpack it and run it. No .NET install.
 
 64-bit Windows 10 (1903 or later) or Windows 11, with a DirectX 11 GPU.
 
-Get [`QSrcRecorder-v0.4.0-win-x64.zip`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4/QSrcRecorder-v0.4.0-win-x64.zip) from the [v0.4 release](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4) (about 137 MB). After unzipping, keep these three files together:
+Get [`QSrcRecorder-v0.4.1-win-x64.zip`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4.1/QSrcRecorder-v0.4.1-win-x64.zip) from the [v0.4.1 release](https://github.com/qiz7z/QSrcRecorder/releases/tag/v0.4.1). After unzipping, keep these three files together:
 
 ```text
 QSrcRecorder.exe    the app; the runtime is already inside
@@ -36,7 +36,7 @@ ffprobe.exe         encoder probe; must sit next to the app
 
 Double-click `QSrcRecorder.exe`. Choose full screen, a region, or a window, then press F9 or click Start. The file is an H.264 MP4 in the folder you set.
 
-If you only want the app, download [`QSrcRecorder-v0.4.0.exe`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4/QSrcRecorder-v0.4.0.exe) (about 166 MB). You still need `ffmpeg.exe` and `ffprobe.exe` beside it. Without them the window opens, but recording does not start.
+If you only want the app, download [`QSrcRecorder-v0.4.1.exe`](https://github.com/qiz7z/QSrcRecorder/releases/download/v0.4.1/QSrcRecorder-v0.4.1.exe). You still need `ffmpeg.exe` and `ffprobe.exe` beside it. Without them the window opens, but recording does not start.
 
 ## What it does
 
@@ -79,6 +79,7 @@ Capture uses Windows Graphics Capture. Audio uses NAudio (WASAPI). Encoding uses
 | --- | --- | --- |
 | v0.3 | Released | Starry UI, freeform webcam overlay, multiple monitors, click highlight |
 | v0.4 | Released | Countdown, auto-stop, Starry / Daylight / Dusk, smoother cursor ring and click highlight |
+| v0.4.1 | Released | Stability, audio/video sync, webcam preview, encoder probing, and configuration persistence fixes |
 | v0.5 | Not started | Webcam beauty filter |
 | v1.0 | Not started | Recording history, an installer |
 
